@@ -20,16 +20,16 @@ hash    = "fnv1a:080d8e67c4a75a85"
 targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openhal.openhal-virtio"]
-version = "f0b8226d87e9f3bc5e51b4a25177953bc870560f"
-source  = "git+https://github.com/luban-os/ohal.git#rev=f0b8226d87e9f3bc5e51b4a25177953bc870560f"
-hash    = "fnv1a:aa6def9592f9817e"
-targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+version = "a115a1e9748580d823148bdb1dc1ee0733e145dd"
+source  = "git+https://github.com/luban-os/ohal.git#rev=a115a1e9748580d823148bdb1dc1ee0733e145dd"
+hash    = "fnv1a:a4a08a6b8ee71c64"
+targets = ["x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openlifa.openhal"]
-version = "83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
-source  = "git+https://github.com/openlifa/openhal.git#rev=83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
-hash    = "fnv1a:d4ab116615ddb078"
-targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+version = "1d924c997572a2b4b432d4b0e1558202a9d2a637"
+source  = "git+https://github.com/openlifa/openhal.git#rev=1d924c997572a2b4b432d4b0e1558202a9d2a637"
+hash    = "fnv1a:39753c73f80af3fa"
+targets = ["x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."compat.mimalloc"]
 namespace = "compat"

@@ -21,10 +21,10 @@ discover = ["tests/**/*.cpp"]
 
 [dependencies]
 luban.mvm = { path = "../.." }
-openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "83e6ddca8dc0d675ba53a84b231579b5e9b13a7c" }
+openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "1d924c997572a2b4b432d4b0e1558202a9d2a637" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: both by commit until
 # they are indexed.
-openhal.openhal-virtio = { git = "https://github.com/luban-os/ohal.git", rev = "f0b8226d87e9f3bc5e51b4a25177953bc870560f" }
+openhal.openhal-virtio = { git = "https://github.com/luban-os/ohal.git", rev = "a115a1e9748580d823148bdb1dc1ee0733e145dd" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "8f1be8ed9553bcfdf60d6e03adbe082690ae4777" }
 mcpplibs.os = "0.4.22"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
