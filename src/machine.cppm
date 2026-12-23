@@ -25,8 +25,8 @@ struct Usage {
     std::uint64_t interrupts { 0 };         // events to the guest
 };
 
-// What a machine is put together from. The devices are borrowed, and are not used after the machine is
-// gone; the connection to the processors' provider (openkal's handle) becomes the machine's, also when
+// What a machine is put together from. The devices are borrowed: they are detached when the machine goes,
+// and not used after. The connection to the processors' provider (openkal's handle) becomes the machine's, also when
 // no machine is given.
 struct Parts {
     std::uintptr_t                                  processors { 0 };
@@ -316,10 +316,13 @@ struct Machine::State {
     std::optional<Ended>                            decided;    // by the guest, awaiting the provider's stop
     std::optional<Ended>                            over;
     Usage                                           usage;
+    std::atomic<std::uint64_t>                      raised { 0 };    // a device raises from any context
 
     explicit State(std::uintptr_t connection) : provider{connection} {}
 
     ~State() {
+        // Before anything a device could use goes: what is still being answered for one is dropped.
+        for (auto& p : placed) p.device->detach();
         if (provider.h) kal::conn::shutdown(provider, kal::conn::shut::both);    // the provider ends the machine
         waiter.close([](Source& s) {
             if (s.message) return true;    // the shutdown above ended its receive
@@ -401,13 +404,18 @@ struct Machine::State {
             if (!decided) decided = Ended{how, std::string(why)};
         };
         if (access.write) {
-            if (at == kKeyboardPort && value == 0xfe) end(cpu::End::reboot, "the kernel reset the machine at the keyboard controller");
-            else if (at == kResetPort && value == kResetValue) end(cpu::End::reboot, "the kernel reset the machine");
-            else if (at == kSleepPort && (value & 0x20) && ((value >> 2) & 7) == kSleepType) end(cpu::End::power_off, "the kernel powered the machine off");
-            else if (at == kPanicPort && (value & 1)) end(cpu::End::crashed, "the kernel panicked");
+            // A write of several bytes puts each at the port after the one before (openhal §8.8).
+            for (std::uint32_t i = 0; i < std::min(access.size, 4u); ++i) {
+                const auto to = static_cast<std::uint16_t>(at + i);
+                const auto byte = static_cast<std::uint8_t>(access.value >> (8 * i));
+                if (to == kKeyboardPort && byte == 0xfe) end(cpu::End::reboot, "the kernel reset the machine at the keyboard controller");
+                else if (to == kResetPort && byte == kResetValue) end(cpu::End::reboot, "the kernel reset the machine");
+                else if (to == kSleepPort && (byte & 0x20) && ((byte >> 2) & 7) == kSleepType) end(cpu::End::power_off, "the kernel powered the machine off");
+                else if (to == kPanicPort && (byte & 1)) end(cpu::End::crashed, "the kernel panicked");
+            }
             return 0;
         }
-        if (at == kKeyboardPort || at == kSleepPort) return 0;    // nothing pends
+        if (at == kKeyboardPort || at == kSleepPort || at == kSleepStatusPort) return 0;    // nothing pends
         if (at == kPanicPort) return 1;                           // a panic can be told
         return ones(access.size);
     }
@@ -582,7 +590,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
         }
         device->attach(memory, {p.status, [this, i] {
             const std::uint64_t one = 1;
-            ++usage.interrupts;
+            ++raised;
             kal_stream_write(kal_stream{placed[i].interrupt.h}, &one, sizeof one);
         }});
     }
@@ -649,6 +657,10 @@ Ended Machine::wait() {
     return *s.over;
 }
 
-Usage Machine::usage() const { return state_->usage; }
+Usage Machine::usage() const {
+    Usage usage = state_->usage;
+    usage.interrupts = state_->raised.load();
+    return usage;
+}
 
 }  // namespace luban::mvm

@@ -7,6 +7,8 @@ import mcpplibs.os.env;
 import mcpplibs.os.file;
 import mcpplibs.os.process;
 import mcpplibs.os.random;
+import luban.mvm;
+import luban.mvm.program.options;
 import openhal.cpu;
 import openhal.device;
 import openhal.virtio;
@@ -42,6 +44,7 @@ public:
 
     openhal::device::Description describe() const override { return inner_.describe(); }
     void attach(openhal::device::Memory memory, openhal::device::Line line) override { inner_.attach(memory, std::move(line)); }
+    void detach() override { inner_.detach(); }
     void read(std::uint64_t offset, std::span<std::byte> into) override { inner_.read(offset, into); }
     void write(std::uint64_t offset, std::span<const std::byte> from) override;
     void notify() override;
@@ -56,12 +59,22 @@ private:
 
 std::unique_ptr<openhal::virtio::Random> random_source();
 
+// A directory of this system, opened by its path.
+std::expected<kal_dir, std::string> open_directory(const std::string& path);
+
+// The device a kernel mounts `share.tag` by: every request is answered by xfs's file service over
+// `directory` (which becomes the device's) on the machine's contexts.
+std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, kal_dir directory, Contexts::Runner run);
+
 // The status `mvm` ends with after a machine that ended so. 1 is a machine that was not made.
 int status_of(openhal::cpu::End how);
 
 }  // namespace luban::mvm::program
 
 module :private;
+
+import luban.xfs.serve;
+import mcpplibs.os.fs;
 
 namespace luban::mvm::program {
 
@@ -150,6 +163,34 @@ std::unique_ptr<openhal::virtio::Random> random_source() {
     return std::make_unique<openhal::virtio::Random>([](std::span<std::byte> out) {
         if (!os::random::fill(out)) std::ranges::fill(out, std::byte{0});
     });
+}
+
+std::expected<kal_dir, std::string> open_directory(const std::string& path) {
+    const auto there = os::fs::locate(path);
+    if (!there) return std::unexpected(std::format("`{}` is beneath no directory this program was given", path));
+    kal_dir out{};
+    const kal_dir beneath{static_cast<kal_uintptr>(there->directory)};
+    if (kal_fs_open_dir(beneath, there->relative.data(), there->relative.size(), &out) != kal_ok)
+        return std::unexpected(std::format("`{}` cannot be opened as a directory", path));
+    return out;
+}
+
+std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, kal_dir directory, Contexts::Runner run) {
+    namespace serve = luban::xfs::serve;
+    // Held by the device and by every request being answered: the last one closes the directory.
+    struct Service {
+        kal_dir       directory;
+        serve::Server server;
+        Service(kal_dir dir, const serve::Options& options) : directory(dir), server(dir, options) {}
+        ~Service() { kal::fs::close(directory); }
+    };
+    const auto service = std::make_shared<Service>(directory, serve::Options{.unchanging = share.steady, .read_only = !share.write});
+    openhal::device::Submit submit = [service, run = std::move(run)](std::span<const openhal::device::Bytes> request,
+                                                                     std::span<const openhal::device::MutableBytes> reply,
+                                                                     openhal::device::Done done) {
+        run([service, request, reply, done = std::move(done)] { done(service->server.answer(request, reply)); });
+    };
+    return std::make_unique<openhal::virtio::Share>(share.tag, std::move(submit));
 }
 
 int status_of(openhal::cpu::End how) {

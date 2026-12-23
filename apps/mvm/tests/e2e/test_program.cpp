@@ -291,10 +291,34 @@ UTest Program__ItIsToldWhatToDoOverOpenbus{"Program.ItIsToldWhatToDoOverOpenbus"
         kal_close(handles[1]);
         return other;
     };
-    auto refused = start(3, Fields{{"processors", "9"}, {"share", "app"}});
-    expect(eq(reason_of(router.await(Kind::reply, 3)),
-              std::string("denied: 9 processors are asked for, and 4 can be given; 1 directories are shared, and 0 can be")));
+    auto refused = start(3, Fields{{"processors", "9"}});
+    expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("denied: 9 processors are asked for, and 4 can be given")));
     refused.join();
+
+    // A shared directory comes as a handle: what is not one is refused.
+    kal_conn mine{}, theirs{};
+    expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
+    std::thread other(pretend, theirs, std::string());
+    std::array<kal_handle, 3> handles {kal_handle{kal::kind::file, kernel.handle()}, kal_handle{kal::kind::file, kernel.handle()},
+                                             kal_handle{kal::kind::conn, mine.h}};
+    router.call(9, "machine/start", Fields{{"share", "app:ro"}, {"provider", "1"}}, handles);
+    kal_close(handles[2]);
+    expect(eq(reason_of(router.await(Kind::reply, 9)), std::string("denied: what was given to share as `app` is not a directory")));
+    other.join();
+
+    // Fewer handles than the call says it brings: refused, and what did come is closed, so the next call's
+    // handles are its own.
+    kal_conn kept{}, dropped{};
+    expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &kept, &dropped) == kal_ok));
+    std::array<kal_handle, 2> too_few {kal_handle{kal::kind::file, kernel.handle()}, kal_handle{kal::kind::conn, dropped.h}};
+    router.call(10, "machine/start", Fields{{"share", "app"}, {"provider", "1"}}, too_few);
+    kal_close(too_few[1]);
+    expect(reason_of(router.await(Kind::reply, 10)).starts_with("malformed: the call did not bring its handles"));
+    std::array<std::byte, 64> nothing;
+    std::array<kal_handle, 1> none;
+    kal_message ending{sizeof(kal_message), nothing.data(), nothing.size(), none.data(), none.size()};
+    expect(kal_conn_recv(kept, &ending) != kal_ok || ending.len == 0) << "the connection that came with it was closed";
+    kal_close(kal_handle{kal::kind::conn, kept.h});
 
     auto running = start(4, Fields{{"memory", "33554432"}});
     expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));

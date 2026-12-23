@@ -180,7 +180,9 @@ public:
     void heard(const Frame& f) {
         switch (f.known()) {
             case Kind::welcome: return offer();
-            case Kind::call: return call(f);
+            case Kind::call:
+                call(f);
+                return bus_.drop_handles();    // what a call brought and did not take is nobody else's
             case Kind::stream_open: return open(f);
             case Kind::stream_data:
                 if (f.channel == control_channel_ && machine_) {
@@ -208,6 +210,7 @@ public:
     int gone() {
         if (machine_) machine_->power_off();
         if (runner_.joinable()) runner_.join();
+        if (contexts_) contexts_->leave();    // a request a file system still holds does not keep the program
         return status_;
     }
 
@@ -273,10 +276,19 @@ private:
     }
 
     // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
-    // connection to a processors' provider when `provider` is 1.
+    // directory for each `share` field (`<name>[:ro|:steady]`), in their order, then a connection to a
+    // processors' provider when `provider` is 1.
     void start(std::uint32_t channel, const Fields& asked) {
         const bool files = asked.number("initial-files") == 1, given = asked.number("provider") == 1;
-        const auto handles = bus_.take(1u + files + given);
+        std::vector<SharedDirectory> shared;
+        for (const std::string_view field : asked.all("share")) {
+            auto text = field;
+            SharedDirectory share;
+            take_mode(text, share);
+            share.tag = text;
+            shared.push_back(std::move(share));
+        }
+        const auto handles = bus_.take(1u + files + shared.size() + given);
         if (!handles) return bus_.error(channel, openbus::ErrorCode::malformed, std::array{std::string("the call did not bring its handles")});
         std::vector<std::string> why;
         const auto read = [&](kal_handle handle) {
@@ -296,7 +308,17 @@ private:
         spec.kernel.boot = recognize(kernel).value_or(Boot::linux_x86_64);
         if (asked.value("boot") == name_of(Boot::multiboot)) spec.kernel.boot = Boot::multiboot;
         else if (asked.value("boot") == name_of(Boot::linux_x86_64)) spec.kernel.boot = Boot::linux_x86_64;
-        for (const auto tag : asked.all("share")) spec.shares.push_back({.tag = std::string(tag), .write = true});
+        shares_.clear();    // of a start that was refused
+        if (!shared.empty() && !contexts_) {
+            if (auto started = Contexts::start()) contexts_.emplace(std::move(*started));
+            else why.push_back(started.error());
+        }
+        for (std::size_t i = 0; i < shared.size(); ++i) {
+            const kal_handle directory = (*handles)[1u + files + i];
+            spec.shares.push_back({.tag = shared[i].tag, .write = shared[i].write, .steady = shared[i].steady});
+            if (directory.kind != kal::kind::dir) why.push_back(std::format("what was given to share as `{}` is not a directory", shared[i].tag));
+            else if (contexts_) shares_.push_back(shared_directory(shared[i], kal_dir{directory.h}, contexts_->runner()));
+        }
         for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
         if (spec.devices.empty()) spec.devices = {"console", "random", "control"};
 
@@ -311,8 +333,11 @@ private:
             return bus_.error(channel, openbus::ErrorCode::denied, why);
         }
 
+        std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
+        for (const auto& share : shares_) devices.push_back(share.get());
+        devices.append_range(std::initializer_list<openhal::device::Device*>{&console_, random_.get(), &control_in_});
         auto machine = Machine::start(spec, {kernel, initial_files},
-                                      {.processors = processors, .devices = {&console_, random_.get(), &control_in_},
+                                      {.processors = processors, .devices = std::move(devices),
                                        .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
         if (!machine) return bus_.error(channel, openbus::ErrorCode::denied, machine.error());
         machine_.emplace(std::move(*machine));
@@ -338,7 +363,9 @@ private:
     Fed                                    control_in_;
     std::unique_ptr<openhal::virtio::Random> random_;
     std::optional<Processors>              processors_;
-    std::optional<Machine>                 machine_;
+    std::optional<Contexts>                contexts_;    // shared directories are answered on them
+    std::vector<std::unique_ptr<openhal::virtio::Share>> shares_;
+    std::optional<Machine>                 machine_;    // after its devices: it goes before them
     std::thread                            runner_;
     std::atomic<int>                       status_ { 1 };
 };

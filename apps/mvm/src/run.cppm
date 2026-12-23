@@ -43,6 +43,18 @@ int run(const Run& asked) {
         if (auto read = contents(asked.initial_files)) initial_files = std::move(*read);
         else why.push_back(read.error());
     }
+    // The contexts the shared directories are answered on, ended before the program ends.
+    std::optional<Contexts> contexts;
+    std::vector<std::unique_ptr<openhal::virtio::Share>> shares;
+    if (!asked.shares.empty()) {
+        if (auto started = Contexts::start()) contexts.emplace(std::move(*started));
+        else why.push_back(started.error());
+    }
+    for (const auto& share : asked.shares) {
+        const auto directory = open_directory(share.path);
+        if (!directory) why.push_back(directory.error());
+        else if (contexts) shares.push_back(shared_directory(share, *directory, contexts->runner()));
+    }
     if (!why.empty()) return refused(why);
 
     MachineSpec spec {.processors = asked.processors, .memory_bytes = asked.memory_bytes, .devices = {"console", "random"}};
@@ -50,7 +62,7 @@ int run(const Run& asked) {
     const bool linux_kernel = spec.kernel.boot == Boot::linux_x86_64;
     spec.kernel.command_line = asked.command_line.value_or(linux_kernel ? "console=hvc0 reboot=k panic=-1" : "");
     spec.kernel.initial_files = !initial_files.empty();
-    for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write});
+    for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write, .steady = share.steady});
 
     auto processors = start_processors(asked.provider);
     if (!processors) return refused(std::array{processors.error()});
@@ -58,8 +70,11 @@ int run(const Run& asked) {
     openhal::virtio::Console console{print};
     Fed typed{console, [&](std::span<const std::byte> bytes) { return console.input(bytes); }};
     const auto random = random_source();
+    std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
+    for (const auto& share : shares) devices.push_back(share.get());
+    devices.append_range(std::initializer_list<openhal::device::Device*>{&typed, random.get()});
     auto machine = Machine::start(spec, {*kernel, initial_files},
-                                  {.processors = processors->connection, .devices = {&typed, random.get()}, .serial = print});
+                                  {.processors = processors->connection, .devices = std::move(devices), .serial = print});
     if (!machine) return refused(machine.error());
     // They are in the machine's memory now.
     kernel = std::vector<std::byte>{};
@@ -84,6 +99,7 @@ int run(const Run& asked) {
         return true;
     });
     const Ended ended = machine->wait();
+    if (contexts) contexts->leave();    // a request a file system still holds does not keep the program
     raw.reset();
     if (ended.how != openhal::cpu::End::power_off)
         std::println(std::cerr, "mvm: the machine {}: {}", openhal::cpu::name_of(ended.how), ended.reason);

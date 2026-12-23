@@ -10,3 +10,19 @@ MVM-KVM-MULTIBOOT
 
 # with KVM, `mvm run` runs a Linux whose console is this program's input and output
 MVM-PROGRAM-LINUX
+
+# with KVM, a Linux finds a shared tree of a few thousand files identical one by one -- contents, modes (those
+# openkal tells apart: executable or not), modification times, links -- and what it creates, writes, renames
+# and removes in one is so here
+MVM-SHARE-SAME
+
+# a directory shared to be read only refuses every way of writing it, also when the guest mounts it to be
+# written
+MVM-SHARE-READ-ONLY
+
+# this system's compiler, from its own root shared with the machine, compiles 80 files into a shared
+# directory in at most twice the time it takes outside
+MVM-SHARE-COMPILE
+
+# 100000 files opened one after another do not exhaust the program's descriptors
+MVM-SHARE-MANY

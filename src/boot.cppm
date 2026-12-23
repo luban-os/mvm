@@ -17,8 +17,11 @@ struct Slot {
 };
 
 // The ports of the machine that the tables name (openhal §8.5, §8.8).
-inline constexpr std::uint16_t kSerialPort = 0x3f8, kKeyboardPort = 0x64, kPanicPort = 0x505, kSleepPort = 0x600, kResetPort = 0x601;
-inline constexpr std::uint8_t  kSleepType = 5, kResetValue = 0x52;
+inline constexpr std::uint16_t kSerialPort = 0x3f8, kKeyboardPort = 0x64, kPanicPort = 0x505, kResetPort = 0x601;
+// ACPI's sleep registers (hardware-reduced): the control byte is where openhal fixes it, for a kernel
+// that reads no tables; S5 is sleep type 0.
+inline constexpr std::uint16_t kSleepStatusPort = 0x604, kSleepPort = 0x605;
+inline constexpr std::uint8_t  kSleepType = 0, kResetValue = 0x52;
 
 struct Images {
     std::span<const std::byte> kernel;
@@ -170,7 +173,7 @@ bool write_acpi(Target& target, std::uint32_t processors, std::span<const Slot> 
     fadt.number(0, 1).number(1u << 20 | 1u << 10, 4);      // hardware-reduced; the reset register works
     fadt.port(kResetPort).number(kResetValue, 1).number(0, 2).number(5, 1);
     fadt.number(0, 8).number(dsdt, 8);
-    fadt.number(0, 244 - 148).port(kSleepPort).port(kSleepPort).number(0, 8);
+    fadt.number(0, 244 - 148).port(kSleepPort).port(kSleepStatusPort).number(0, 8);
     const auto facp = place(table("FACP", 6, fadt));
 
     Bytes madt;

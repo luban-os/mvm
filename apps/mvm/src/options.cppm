@@ -6,9 +6,13 @@ import std;
 export namespace luban::mvm::program {
 
 struct SharedDirectory {
-    std::string path, tag;
+    std::string tag, path;
     bool        write { true };
+    bool        steady { false };    // it does not change while the machine runs, and is only read
 };
+
+// Takes `:ro` or `:steady` off the end of `text`, into `share`.
+void take_mode(std::string_view& text, SharedDirectory& share);
 
 struct Run {
     std::string                  kernel, initial_files;
@@ -35,7 +39,7 @@ std::optional<std::uint64_t> size_of(std::string_view text);
 
 inline constexpr std::string_view kUsage =
     "mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]\n"
-    "        [--share <directory>:<tag>[:ro]] [--provider <program>]\n"
+    "        [--share <name>=<directory>[:ro|:steady]] [--provider <program>]\n"
     "mvm serve [--provider <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
@@ -54,21 +58,28 @@ std::optional<Number> number(std::string_view text) {
     return value;
 }
 
-// <directory>:<tag>[:ro]; the directory may hold colons of its own (a drive's, say).
+// <name>=<directory>[:ro|:steady]; the directory may hold what it likes (a drive's colon, say).
 std::optional<SharedDirectory> shared(std::string_view text) {
     SharedDirectory share;
-    if (text.ends_with(":ro")) {
-        share.write = false;
-        text.remove_suffix(3);
-    }
-    const auto colon = text.rfind(':');
-    if (colon == std::string_view::npos || colon == 0 || colon + 1 == text.size()) return std::nullopt;
-    share.path = text.substr(0, colon);
-    share.tag = text.substr(colon + 1);
+    take_mode(text, share);
+    const auto equals = text.find('=');
+    if (equals == std::string_view::npos || equals == 0 || equals + 1 == text.size()) return std::nullopt;
+    share.tag = text.substr(0, equals);
+    share.path = text.substr(equals + 1);
     return share;
 }
 
 }  // namespace
+
+void take_mode(std::string_view& text, SharedDirectory& share) {
+    for (const std::string_view mode : {":ro", ":steady"}) {
+        if (!text.ends_with(mode)) continue;
+        text.remove_suffix(mode.size());
+        share.write = false;
+        share.steady = mode == ":steady";
+        return;
+    }
+}
 
 std::optional<std::uint64_t> size_of(std::string_view text) {
     int shift = 0;
@@ -111,7 +122,7 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
             run.memory_bytes = *n;
         } else {
             const auto share = shared(value);
-            if (!share) return wrong("<directory>:<tag>[:ro]");
+            if (!share) return wrong("<name>=<directory>[:ro|:steady]");
             run.shares.push_back(*share);
         }
     }

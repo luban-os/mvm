@@ -14,7 +14,7 @@ file     = "tests/ledgers/requirements.txt"
 evidence = "clauses"
 hosts    = ["linux"]
 
-# Met only where a kernel can run: CI has no provider and no kernel yet, and does not claim these.
+# Met only where a kernel can run: the CI job `kvm` claims these, and fails when a case is skipped.
 [ledger.kvm]
 file     = "tests/ledgers/kvm.txt"
 evidence = "clauses"

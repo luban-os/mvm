@@ -25,5 +25,6 @@ export MVM_E2E_OPENARCH=…/switch                # openarch: examples/switch, -
 MTEST_HOST=linux-kvm mtest run --set full && MTEST_HOST=linux-kvm mtest gate --set full
 ```
 
-The first program of the Linux cases is made by the test; no initramfs is needed. CI does not run these
-cases: it has no provider and no kernel.
+The first program of the Linux cases is made by the test; no initramfs is needed. The cases of shared
+directories give the machine this system's `/` as its root, read-only, and run its shell and its `gcc`
+inside. CI runs them on `ubuntu-24.04` (the job `kvm`, with `tools/ci/kvm.sh`) and fails when one is skipped.

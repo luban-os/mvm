@@ -77,6 +77,7 @@ public:
     }
     std::uint64_t in(std::uint16_t port) { return ask({0, cpu::Space::port, port, 1, false, 0}); }
     void out(std::uint16_t port, std::uint8_t value) { ask({0, cpu::Space::port, port, 1, true, value}); }
+    void outw(std::uint16_t port, std::uint16_t value) { ask({0, cpu::Space::port, port, 2, true, value}); }
     void notify(std::size_t device) {
         const std::uint64_t one = 1;
         kal_stream_write(kal_stream{notify_[device]}, &one, sizeof one);
@@ -209,11 +210,18 @@ public:
     void notify() override {
         ++notified;
         if (const auto there = memory_.at(0x2000, 1)) seen = std::to_integer<int>((*there)[0]);
-        line_.status->fetch_or(1);
-        line_.raise();
+        const auto say = [this] {
+            line_.status->fetch_or(1);
+            line_.raise();
+        };
+        if (elsewhere) elsewhere(say);
+        else say();
     }
+    void detach() override { detached = true; }
 
-    std::uint32_t kept { 0 };
+    Contexts::Runner elsewhere;    // where the line is raised from, when not where it was notified
+    bool             detached { false };
+    std::uint32_t    kept { 0 };
     int           notified { 0 }, seen { 0 };
 
 private:
@@ -302,9 +310,12 @@ UTest Machine__ItIsMadeAsAskedAndRuns{"Machine.ItIsMadeAsAskedAndRuns", tag{"mac
 }};
 
 UTest Machine__ADeviceAnswersAcrossTheConnection{"Machine.ADeviceAnswersAcrossTheConnection", tag{"machine"}, clause{"MVM-DEVICES"}, [] {
-    for (const bool by_threads : {false, true}) {
+    auto contexts = Contexts::start(2);
+    expect(fatal(contexts.has_value()));
+    for (const auto& [by_threads, away] : std::initializer_list<std::pair<bool, bool>>{{false, false}, {true, false}, {false, true}}) {
         Provider provider;
         Echo echo;
+        if (away) echo.elsewhere = contexts->runner();
         std::vector<std::uint64_t> seen;
         const auto ran = run(provider, {.asked = spec({"echo"}), .devices = {&echo}, .guest = [&](Provider& g) {
             seen.push_back(g.read(kDevice));                     // 0: the device's first register
@@ -329,6 +340,7 @@ UTest Machine__ADeviceAnswersAcrossTheConnection{"Machine.ADeviceAnswersAcrossTh
         expect(eq(ran.usage.interrupts, 3u));
         expect(eq(ran.usage.device_accesses, 6u)) << "the interrupt's registers do not cross";
         expect(eq(ran.usage.port_accesses, 0u));
+        expect(echo.detached) << "before the guest's memory goes";
     }
 }};
 
@@ -352,23 +364,26 @@ UTest Machine__WhatTheKernelWritesIsGivenToTheCaller{"Machine.WhatTheKernelWrite
 }};
 
 UTest Machine__TheKernelEndsTheMachine{"Machine.TheKernelEndsTheMachine", tag{"machine"}, clause{"MVM-ENDINGS"}, [] {
-    struct Port { std::uint16_t port; std::uint8_t value; cpu::End how; std::string_view why; };
-    const std::array<Port, 4> ways {{
-        {0x600, 0x34, cpu::End::power_off, "the kernel powered the machine off"},
-        {0x64, 0xfe, cpu::End::reboot, "the kernel reset the machine at the keyboard controller"},
-        {0x601, 0x52, cpu::End::reboot, "the kernel reset the machine"},
-        {0x505, 0x01, cpu::End::crashed, "the kernel panicked"},
+    struct Port { std::uint16_t port; std::uint16_t value; bool word; cpu::End how; std::string_view why; };
+    const std::array<Port, 5> ways {{
+        {0x605, 0x20, false, cpu::End::power_off, "the kernel powered the machine off"},
+        {0x604, 0x2000, true, cpu::End::power_off, "the kernel powered the machine off"},    // one that reads no tables
+        {0x64, 0xfe, false, cpu::End::reboot, "the kernel reset the machine at the keyboard controller"},
+        {0x601, 0x52, false, cpu::End::reboot, "the kernel reset the machine"},
+        {0x505, 0x01, false, cpu::End::crashed, "the kernel panicked"},
     }};
     for (const bool by_threads : {false, true})
         for (const auto& way : ways) {
             Provider provider;
             std::vector<std::uint64_t> seen;
             const auto ran = run(provider, {.devices = {}, .guest = [&](Provider& g) {
-                seen = {g.in(0x64), g.in(0x505), g.in(0x600), g.in(0x1234)};
-                g.out(0x600, 0x14);    // not yet: the sleep is not asked for
+                seen = {g.in(0x64), g.in(0x505), g.in(0x605), g.in(0x1234)};
+                g.out(0x605, 0x14);    // not yet: the sleep is not asked for
+                g.out(0x604, 0x80);    // the status is cleared
                 g.out(0x64, 0xd1);
                 g.out(0x601, 0x0e);
-                g.out(way.port, way.value);
+                if (way.word) g.outw(way.port, way.value);
+                else g.out(way.port, static_cast<std::uint8_t>(way.value));
                 g.idle();
             }, .before = {}}, by_threads);
             expect(eq(how(ran), said(way.how, way.why))) << by_threads;

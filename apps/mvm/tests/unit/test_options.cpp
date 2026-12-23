@@ -20,7 +20,8 @@ std::string why(std::initializer_list<std::string> arguments) {
 
 UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
     const auto command = said({"run", "--kernel", "vmlinuz", "--initrd", "init.cpio", "--append", "quiet", "--processors", "4",
-                               "--memory", "2G", "--share", "/srv/app:app", "--share", "C:\\tools:tools:ro", "--provider", "kvm"});
+                               "--memory", "2G", "--share", "app=/srv/app", "--share", "tools=C:\\tools:ro", "--share", "root=/:steady",
+                               "--provider", "kvm"});
     expect(fatal(command.has_value())) << command.error_or("");
     const auto& run = std::get<Run>(*command);
     expect(eq(run.kernel, std::string("vmlinuz")));
@@ -29,9 +30,10 @@ UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{
     expect(eq(run.processors, 4u));
     expect(eq(run.memory_bytes, 2ull << 30));
     expect(eq(run.provider, std::string("kvm")));
-    expect(fatal(run.shares.size() == 2u));
+    expect(fatal(run.shares.size() == 3u));
     expect(run.shares[0].path == "/srv/app" && run.shares[0].tag == "app" && run.shares[0].write);
-    expect(run.shares[1].path == "C:\\tools" && run.shares[1].tag == "tools" && !run.shares[1].write);
+    expect(run.shares[1].path == "C:\\tools" && run.shares[1].tag == "tools" && !run.shares[1].write && !run.shares[1].steady);
+    expect(run.shares[2].path == "/" && run.shares[2].tag == "root" && !run.shares[2].write && run.shares[2].steady);
     const auto bare = said({"run", "--kernel", "k"});
     expect(fatal(bare.has_value()));
     expect(eq(std::get<Run>(*bare).memory_bytes, 512ull << 20));
@@ -49,7 +51,7 @@ UTest Options__WhatIsNotUnderstoodIsSaid{"Options.WhatIsNotUnderstoodIsSaid", ta
     expect(eq(why({"serve", "--kernel", "x"}), std::string("`mvm serve` has no `--kernel`")));
     expect(eq(why({"run", "--kernel", "k", "--memory", "lots"}), std::string("`lots` is not a size")));
     expect(eq(why({"run", "--kernel", "k", "--processors", "two"}), std::string("`two` is not a number of processors")));
-    expect(eq(why({"run", "--kernel", "k", "--share", "nowhere"}), std::string("`nowhere` is not <directory>:<tag>[:ro]")));
+    expect(eq(why({"run", "--kernel", "k", "--share", "nowhere"}), std::string("`nowhere` is not <name>=<directory>[:ro|:steady]")));
     expect(size_of("64K") == std::optional<std::uint64_t>(65536));
     expect(!size_of("") && !size_of("M") && !size_of("1.5G") && !size_of("99999999999999999999G"));
 }};

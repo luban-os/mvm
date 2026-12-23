@@ -12,9 +12,11 @@ depend openkal
 depend openkal-*
 depend openlifa.openhal
 
-# The program puts a machine together: ohal's devices, and base's openbus for the connection it is told
-# over. Still never luban, subos or xfs.
+# The program puts a machine together: ohal's devices, xfs's file service for a shared directory, and
+# base's openbus for the connection it is told over. Still never luban or subos.
 in apps/mvm
 import openbus
+import luban.xfs.serve
 depend openbus.openbus
 depend openhal.openhal-virtio
+depend luban.xfs-serve
