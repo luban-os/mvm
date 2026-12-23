@@ -49,6 +49,10 @@ public:
     // from the loop.
     void watch(std::uintptr_t stream, std::function<bool(std::span<const std::byte>)> heard);
 
+    // What a kernel reads from the serial port, which it asks after (no interrupt says it is there). The
+    // same callers as `watch`'s; what is not read is kept up to 64 KiB, and what is beyond that is lost.
+    void serial_input(std::span<const std::byte> typed);
+
     // From any thread; carried out by the loop of `wait`. `paused` is told when no processor runs.
     void pause(std::function<void()> paused = {});
     void resume();
@@ -251,20 +255,27 @@ private:
 
 // ── the serial port ─────────────────────────────────────────────────
 
-// What a 16550 at rest answers: it has sent everything, and there is nothing to read. Only what is
-// written to it is kept.
+// A 16550's transmit and receive registers (openhal §8.5), polled: it has always sent everything, and
+// says whether there is something to read.
 struct Serial {
-    bool divisor { false };    // the first two registers are the divisor's while set
+    bool                  divisor { false };    // the first two registers are the divisor's while set
+    std::deque<std::byte> typed;                // what the kernel has not read yet
 
     std::optional<std::byte> write(std::uint16_t at, std::uint8_t value) {
         if (at == 3) divisor = value & 0x80;
         if (at == 0 && !divisor) return static_cast<std::byte>(value);
         return std::nullopt;
     }
-    static std::uint8_t read(std::uint16_t at) {
+    std::uint8_t read(std::uint16_t at) {
         switch (at) {
+            case 0: {
+                if (divisor || typed.empty()) return 0;
+                const auto first = std::to_integer<std::uint8_t>(typed.front());
+                typed.pop_front();
+                return first;
+            }
             case 2: return 0x01;    // no interrupt pends
-            case 5: return 0x60;    // empty, ready for the next byte
+            case 5: return typed.empty() ? 0x60 : 0x61;    // ready for the next byte; one has arrived
             case 6: return 0xb0;    // the other end is there
             default: return 0;
         }
@@ -380,7 +391,7 @@ struct Machine::State {
         const auto at = static_cast<std::uint16_t>(access.address);
         const auto value = static_cast<std::uint8_t>(access.value);
         if (at >= kSerialPort && at < kSerialPort + 8) {
-            if (!access.write) return Serial::read(at - kSerialPort);
+            if (!access.write) return serial.read(at - kSerialPort);
             if (const auto byte = serial.write(at - kSerialPort, value); byte && serial_out) serial_out(std::span(&*byte, 1));
             return 0;
         }
@@ -602,6 +613,11 @@ void Machine::watch(std::uintptr_t stream, std::function<bool(std::span<const st
     auto& source = state_->waiter.add(false, stream);
     state_->watched.push_back({source.number, std::move(heard)});
     state_->waiter.submit(source);
+}
+
+void Machine::serial_input(std::span<const std::byte> typed) {
+    auto& kept = state_->serial.typed;
+    kept.append_range(typed.first(std::min(typed.size(), 65536 - std::min<std::size_t>(kept.size(), 65536))));
 }
 
 void Machine::pause(std::function<void()> paused) { state_->waiter.ask(Ask::pause, std::move(paused)); }

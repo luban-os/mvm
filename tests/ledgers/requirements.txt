@@ -21,7 +21,7 @@ MVM-BOOT-MULTIBOOT
 # answered without asking
 MVM-DEVICES
 
-# what a kernel writes to the serial port is given to the caller
+# what a kernel writes to the serial port is given to the caller, and it reads what the caller gives
 MVM-SERIAL
 
 # how a machine ended is told: powered off, reset, crashed, stopped or a fault, and why
@@ -29,3 +29,10 @@ MVM-ENDINGS
 
 # a machine is paused, resumed and turned off from any thread, and waits for what its caller watches
 MVM-CONTROL
+
+# with KVM, a Linux starts its first program on two processors and powers the machine off; no device's
+# registers cross the connection when it has no devices
+MVM-KVM-LINUX
+
+# with KVM, a kernel that is not Linux, started the multiboot way, runs
+MVM-KVM-MULTIBOOT

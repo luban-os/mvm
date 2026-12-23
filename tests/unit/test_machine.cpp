@@ -338,16 +338,16 @@ UTest Machine__WhatTheKernelWritesIsGivenToTheCaller{"Machine.WhatTheKernelWrite
         Provider provider;
         std::vector<std::uint64_t> seen;
         const auto ran = run(provider, {.devices = {}, .guest = [&](Provider& g) {
-            seen = {g.in(0x3fd), g.in(0x3fa), g.in(0x3fe), g.in(0x3fc)};
+            seen = {g.in(0x3fd), g.in(0x3f8), g.in(0x3f8), g.in(0x3fd), g.in(0x3fa), g.in(0x3fe), g.in(0x3fc)};
             g.out(0x3fb, 0x80);    // the divisor, which is not what is said
             g.out(0x3f8, 1);
             g.out(0x3fb, 0x03);
             for (const char c : std::string_view("hello\n")) g.out(0x3f8, static_cast<std::uint8_t>(c));
             g.end(cpu::End::power_off, "done");
-        }, .before = {}}, by_threads);
-        expect(seen == std::vector<std::uint64_t>{0x60, 0x01, 0xb0, 0}) << by_threads;
+        }, .before = [](Machine& m) { m.serial_input(std::as_bytes(std::span(std::string_view("ok")))); }}, by_threads);
+        expect(seen == std::vector<std::uint64_t>{0x61, 'o', 'k', 0x60, 0x01, 0xb0, 0}) << by_threads;
         expect(eq(ran.serial, std::string("hello\n")));
-        expect(eq(ran.usage.port_accesses, 13u));
+        expect(eq(ran.usage.port_accesses, 16u));
     }
 }};
 
