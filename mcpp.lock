@@ -26,9 +26,9 @@ hash    = "fnv1a:080d8e67c4a75a85"
 targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openhal.openhal-virtio"]
-version = "223e437d187134491f83876691ed746b32eb625e"
-source  = "git+https://github.com/luban-os/ohal.git#rev=223e437d187134491f83876691ed746b32eb625e"
-hash    = "fnv1a:1562b69118a55bee"
+version = "8f05b95ebd5a0d5df248233ebf6135e182ace2a4"
+source  = "git+https://github.com/luban-os/ohal.git#rev=8f05b95ebd5a0d5df248233ebf6135e182ace2a4"
+hash    = "fnv1a:397454e216806624"
 targets = ["x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openlifa.openhal"]
