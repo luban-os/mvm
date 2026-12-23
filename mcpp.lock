@@ -5,15 +5,31 @@
 # file must not change depending on which command ran last.
 version = 2
 
+[target."aarch64-openkal"]
+identity = "aarch64-openkal"
+provider = "openkal"
+
 [target."x86_64-openkal"]
 identity = "x86_64-openkal"
 provider = "openkal"
+
+[package."openbus.openbus"]
+version = "8f1be8ed9553bcfdf60d6e03adbe082690ae4777"
+source  = "git+https://github.com/luban-os/base.git#rev=8f1be8ed9553bcfdf60d6e03adbe082690ae4777"
+hash    = "fnv1a:080d8e67c4a75a85"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+
+[package."openhal.openhal-virtio"]
+version = "f0b8226d87e9f3bc5e51b4a25177953bc870560f"
+source  = "git+https://github.com/luban-os/ohal.git#rev=f0b8226d87e9f3bc5e51b4a25177953bc870560f"
+hash    = "fnv1a:aa6def9592f9817e"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openlifa.openhal"]
 version = "83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
 source  = "git+https://github.com/openlifa/openhal.git#rev=83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
 hash    = "fnv1a:d4ab116615ddb078"
-targets = ["x86_64-linux-gnu", "x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."compat.mimalloc"]
 namespace = "compat"
@@ -21,7 +37,7 @@ version = "3.6.1"
 source  = "index+compat@3.6.1"
 hash    = "fnv1a:44a30e7e4403e477"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."mcpp.plugins"]
 namespace = "mcpp"
@@ -29,7 +45,7 @@ version = "0.29.0"
 source  = "index+mcpp@0.29.0"
 hash    = "fnv1a:461b003c922d9a38"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."mcpplibs.openkal"]
 namespace = "mcpplibs"
@@ -43,7 +59,7 @@ namespace = "mcpplibs"
 version = "0.27.3"
 source  = "index+mcpplibs@0.27.3"
 hash    = "fnv1a:ba893f7e62e2e66f"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 programs = ["build:mcpplibs.openkal-platform@0.33.6"]
 
 [package."openkal-ld"]
@@ -52,14 +68,14 @@ version = "0.8.3"
 source  = "index+mcpplibs@0.8.3"
 hash    = "fnv1a:76aa2e724086947b"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."openkal-linux"]
 namespace = "mcpplibs"
 version = "0.28.6"
 source  = "index+mcpplibs@0.28.6"
 hash    = "fnv1a:93cb7533502f3e58"
-targets = ["x86_64-linux-gnu", "x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openkal-llvm-runtime"]
 namespace = "mcpplibs"
@@ -67,7 +83,7 @@ version = "0.22.2"
 source  = "index+mcpplibs@0.22.2"
 hash    = "fnv1a:a5a2c53c405432bc"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."openkal-musl"]
 namespace = "mcpplibs"
@@ -75,7 +91,7 @@ version = "0.31.0"
 source  = "index+mcpplibs@0.31.0"
 hash    = "fnv1a:96e397d9136ecfc1"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."openkal-platform"]
 namespace = "mcpplibs"
@@ -83,7 +99,7 @@ version = "0.33.6"
 source  = "index+mcpplibs@0.33.6"
 hash    = "fnv1a:a39e0f216a94946f"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."openkal-tools"]
 namespace = "mcpplibs"
@@ -91,12 +107,20 @@ version = "0.8.3"
 source  = "index+mcpplibs@0.8.3"
 hash    = "fnv1a:88289d740d24ded8"
 origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["aarch64-openkal", "x86_64-openkal"]
 
-[package."os"]
+[package."mcpplibs.os"]
+namespace = "mcpplibs"
+version = "0.4.22"
+source  = "index+mcpplibs@0.4.22"
+hash    = "fnv1a:3a8efb5020480a8d"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+
+[package."mcpplibs.os+bf2b373861055"]
 namespace = "mcpplibs"
 version = "0.4.14"
 source  = "index+mcpplibs@0.4.14"
-hash    = "fnv1a:ef813d0e6e277450"
-targets = ["x86_64-openkal"]
+hash    = "fnv1a:3a846350203eb3c0"
+targets = ["aarch64-openkal", "x86_64-openkal"]
+programs = ["build:mcpplibs.openkal-platform@0.33.6"]
 

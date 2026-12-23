@@ -5,15 +5,23 @@ or one of your own.
 
 A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. C++23 modules over
 [openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal): one
-image runs on Linux, macOS and Windows, and only the provider of the processors differs.
+image runs everywhere, and only the provider of the processors differs.
 
-> **Status: in development.** What is implemented: the specification of a machine, the reasons one cannot be
-> given, and how the kernel in an image expects to be started (`import luban.mvm;`).
+> **Status: in development.** A Linux and a multiboot kernel start on x86_64 with KVM, with a console and a
+> random source. Shared directories wait for a file service. There is no processors' provider yet for macOS
+> or Windows.
 
 | Form | For |
 |---|---|
-| `mvm` | the program: one machine, one process, told what to do over a connection |
-| `luban.mvm` | the library: a machine in your own process, for tests and tools |
+| `mvm` | the program: one machine, one process, [run by hand or told over openbus](docs/program.md) |
+| `luban.mvm` | the library: a [machine in your own process](docs/library.md), for tests and tools |
+
+```bash
+mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G
+```
+
+The processors come from a provider, a small program built for its system:
+[ohal](https://github.com/luban-os/ohal)'s `openhal-cpu-kvm`, beside `mvm`, on `PATH`, or `--provider`.
 
 ## What it is not
 
@@ -25,10 +33,12 @@ image runs on Linux, macOS and Windows, and only the provider of the processors 
 ## Build and test
 
 ```bash
-xlings install                          # the tools of .xlings.json
-mcpp test                               # natively
-mcpp test --target x86_64-openkal       # the same tests as an ok image
+xlings install                                  # the tools of .xlings.json
+mcpp test --workspace                           # natively
+mcpp test --workspace --target x86_64-openkal   # the same tests as an ok image
 ```
+
+[With kernels](docs/build.md), on a Linux with `/dev/kvm`.
 
 ## License
 

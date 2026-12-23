@@ -8,7 +8,7 @@ license     = "Apache-2.0"
 repo        = "https://github.com/luban-os/mvm"
 
 [workspace]
-members = []
+members = ["apps/mvm"]
 
 [workspace.package]
 mcpp = ">=2026.12.13.1"

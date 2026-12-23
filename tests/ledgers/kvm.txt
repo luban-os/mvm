@@ -1,0 +1,12 @@
+# What needs the processor itself: met on a Linux with /dev/kvm, a processors' provider and kernels
+# (docs/build.md), by a run that says so with MTEST_HOST=linux-kvm.
+
+# with KVM, a Linux starts its first program on two processors and powers the machine off; no device's
+# registers cross the connection when it has no devices
+MVM-KVM-LINUX
+
+# with KVM, a kernel that is not Linux, started the multiboot way, runs
+MVM-KVM-MULTIBOOT
+
+# with KVM, `mvm run` runs a Linux whose console is this program's input and output
+MVM-PROGRAM-LINUX

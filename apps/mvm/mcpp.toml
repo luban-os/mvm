@@ -1,0 +1,42 @@
+# The program `mvm`: one machine in one process, put together from the library `luban.mvm`, openhal's
+# virtio devices and a processors' provider; run by hand, or told what to do over a connection.
+[package]
+namespace   = "luban"
+name        = "mvm-program"
+version     = "0.1.0"
+description = "A small virtual machine, run by hand or over openbus"
+license     = "Apache-2.0"
+repo        = "https://github.com/luban-os/mvm"
+
+[targets.mvm]
+kind = "bin"
+main = "src/main.cpp"
+
+[build]
+sources = ["src/*.cppm"]
+
+[test]
+programs = "directory"
+discover = ["tests/**/*.cpp"]
+
+[dependencies]
+luban.mvm = { path = "../.." }
+openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "83e6ddca8dc0d675ba53a84b231579b5e9b13a7c" }
+# The devices are ohal's and the control connection speaks openbus, which is base's: both by commit until
+# they are indexed.
+openhal.openhal-virtio = { git = "https://github.com/luban-os/ohal.git", rev = "f0b8226d87e9f3bc5e51b4a25177953bc870560f" }
+openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "8f1be8ed9553bcfdf60d6e03adbe082690ae4777" }
+mcpplibs.os = "0.4.22"
+mcpplibs.openkal = ">=0.27.1, <0.28.0"
+
+[target.linux.dependencies]
+mcpplibs.openkal-linux = ">=0.28.6, <0.29.0"
+
+[target.macos.dependencies]
+mcpplibs.openkal-macos = ">=0.25.2, <0.26.0"
+
+[target.windows.dependencies]
+mcpplibs.openkal-windows = ">=0.24.3, <0.25.0"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.6"

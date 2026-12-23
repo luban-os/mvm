@@ -1,0 +1,29 @@
+# Building and testing
+
+`mcpp build` builds the library, `mcpp build -p apps/mvm` the program. `openhal`, `openhal-virtio` and
+`openbus` are taken from their repositories at the commits the manifests name.
+
+```bash
+mcpp test --workspace                             # natively
+mcpp test --workspace --target x86_64-openkal     # as ok images
+mtest run --set full && mtest gate --set full     # what CI judges
+python3 -I tools/lint.py --self-test
+```
+
+`tools/ci/images.sh <out>` builds the test programs and `mvm` as images for both processors, and
+`tools/ci/run.sh <out>/<processor>` runs them with `okrun`.
+
+## With kernels
+
+Cases that need the processor itself are skipped, saying what is missing. They are met on a Linux with
+`/dev/kvm`:
+
+```bash
+export MVM_E2E_PROVIDER=…/openhal-cpu-kvm       # ohal: mcpp build -p openhal-cpu-kvm
+export MVM_E2E_KERNEL=…/vmlinuz                 # a Linux for x86_64 with virtio-mmio and virtio-console
+export MVM_E2E_OPENARCH=…/switch                # openarch: examples/switch, --target x86_64-none-elf
+MTEST_HOST=linux-kvm mtest run --set full && MTEST_HOST=linux-kvm mtest gate --set full
+```
+
+The first program of the Linux cases is made by the test; no initramfs is needed. CI does not run these
+cases: it has no provider and no kernel.

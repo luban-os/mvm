@@ -53,7 +53,9 @@ public:
     // same callers as `watch`'s; what is not read is kept up to 64 KiB, and what is beyond that is lost.
     void serial_input(std::span<const std::byte> typed);
 
-    // From any thread; carried out by the loop of `wait`. `paused` is told when no processor runs.
+    // From any thread; carried out by the loop of `wait`. `paused` is told when no processor runs, and
+    // `then` is called on the loop, where a device may be given what arrived for it.
+    void post(std::function<void()> then);
     void pause(std::function<void()> paused = {});
     void resume();
     void power_off();
@@ -99,7 +101,7 @@ struct Completion {
     std::uintptr_t handles { 0 };
 };
 
-enum class Ask : std::uint8_t { pause, resume, power_off };
+enum class Ask : std::uint8_t { pause, resume, power_off, call };
 
 // What crosses threads. A thread that reads a source holds this, so it may outlive the machine.
 struct Mail {
@@ -620,6 +622,7 @@ void Machine::serial_input(std::span<const std::byte> typed) {
     kept.append_range(typed.first(std::min(typed.size(), 65536 - std::min<std::size_t>(kept.size(), 65536))));
 }
 
+void Machine::post(std::function<void()> then) { state_->waiter.ask(Ask::call, std::move(then)); }
 void Machine::pause(std::function<void()> paused) { state_->waiter.ask(Ask::pause, std::move(paused)); }
 void Machine::resume() { state_->waiter.ask(Ask::resume, {}); }
 void Machine::power_off() { state_->waiter.ask(Ask::power_off, {}); }
@@ -635,6 +638,7 @@ Ended Machine::wait() {
                     break;
                 case Ask::resume: s.say(cpu::Run{}); break;
                 case Ask::power_off: s.say(cpu::Stop{}); break;
+                case Ask::call: asked->second(); break;
             }
             continue;
         }

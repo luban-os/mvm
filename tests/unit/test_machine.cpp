@@ -391,17 +391,24 @@ UTest Machine__ItIsPausedResumedAndTurnedOff{"Machine.ItIsPausedResumedAndTurned
     for (const bool by_threads : {false, true}) {
         Provider provider;
         int paused = 0;
+        bool on_the_loop = false;
         std::thread other;
         const auto ran = run(provider, {.devices = {}, .guest = [](Provider& g) { g.idle(); }, .before = [&](Machine& m) {
             m.pause([&] {
                 ++paused;
                 m.resume();
-                other = std::thread([&] { m.power_off(); });    // from a thread that is not the machine's
+                other = std::thread([&] {    // from a thread that is not the machine's, to its loop
+                    m.post([&, loop = std::this_thread::get_id()] {
+                        on_the_loop = loop != std::this_thread::get_id();
+                        m.power_off();
+                    });
+                });
             });
         }}, by_threads);
         other.join();
         expect(eq(how(ran), said(cpu::End::stopped, "asked to stop"))) << by_threads;
         expect(eq(paused, 1));
+        expect(on_the_loop);
         expect(eq(provider.pauses, 1));
         expect(eq(provider.runs, 2));
     }

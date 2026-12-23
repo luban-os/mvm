@@ -1,0 +1,90 @@
+// luban.mvm.program.run: `mvm run` -- a machine started by hand, its console on this program's terminal.
+export module luban.mvm.program.run;
+
+import std;
+import luban.mvm;
+import luban.mvm.program.options;
+import luban.mvm.program.parts;
+import mcpplibs.os.terminal;
+import openhal.cpu;
+import openhal.device;
+import openhal.virtio;
+import openkal.stream;
+
+export namespace luban::mvm::program {
+
+// The status the program ends with.
+int run(const Run& asked);
+
+}  // namespace luban::mvm::program
+
+module :private;
+
+namespace luban::mvm::program {
+
+namespace {
+
+constexpr std::byte kLeave {0x1d};    // Ctrl-]: the machine is turned off
+
+void print(std::span<const std::byte> bytes) { kal_stream_write(kal_stdout(), bytes.data(), bytes.size()); }
+
+}  // namespace
+
+int run(const Run& asked) {
+    const auto refused = [](std::span<const std::string> why) {
+        for (const auto& reason : why) std::println(std::cerr, "mvm: {}", reason);
+        return 1;
+    };
+    std::vector<std::string> why;
+    const auto kernel = contents(asked.kernel);
+    if (!kernel) why.push_back(kernel.error());
+    std::vector<std::byte> initial_files;
+    if (!asked.initial_files.empty()) {
+        if (auto read = contents(asked.initial_files)) initial_files = std::move(*read);
+        else why.push_back(read.error());
+    }
+    if (!why.empty()) return refused(why);
+
+    MachineSpec spec {.processors = asked.processors, .memory_bytes = asked.memory_bytes, .devices = {"console", "random"}};
+    spec.kernel.boot = recognize(*kernel).value_or(Boot::linux_x86_64);
+    const bool linux_kernel = spec.kernel.boot == Boot::linux_x86_64;
+    spec.kernel.command_line = asked.command_line.value_or(linux_kernel ? "console=hvc0 reboot=k panic=-1" : "");
+    spec.kernel.initial_files = !initial_files.empty();
+    for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write});
+
+    auto processors = start_processors(asked.provider);
+    if (!processors) return refused(std::array{processors.error()});
+
+    openhal::virtio::Console console{print};
+    Fed typed{console, [&](std::span<const std::byte> bytes) { return console.input(bytes); }};
+    const auto random = random_source();
+    auto machine = Machine::start(spec, {*kernel, initial_files},
+                                  {.processors = processors->connection, .devices = {&typed, random.get()}, .serial = print});
+    if (!machine) return refused(machine.error());
+
+    // What is typed goes to the console; a kernel with no drivers reads the serial port.
+    namespace terminal = mcpplibs::os::terminal;
+    const bool by_hand = terminal::interactive(terminal::stream::in);
+    std::optional<terminal::raw_mode> raw;
+    if (by_hand) {
+        if (auto entered = terminal::raw_mode::enter()) raw = std::move(*entered);
+        std::println(std::cerr, "mvm: Ctrl-] turns the machine off");
+    }
+    machine->watch(kal_stdin().h, [&](std::span<const std::byte> bytes) {
+        if (bytes.empty()) return false;
+        if (by_hand && std::ranges::contains(bytes, kLeave)) {
+            machine->power_off();
+            return false;
+        }
+        if (linux_kernel) typed.give(bytes);
+        else machine->serial_input(bytes);
+        return true;
+    });
+    const Ended ended = machine->wait();
+    raw.reset();
+    if (ended.how != openhal::cpu::End::power_off)
+        std::println(std::cerr, "mvm: the machine {}: {}", openhal::cpu::name_of(ended.how), ended.reason);
+    return status_of(ended.how);
+}
+
+}  // namespace luban::mvm::program

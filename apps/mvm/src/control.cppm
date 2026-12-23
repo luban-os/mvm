@@ -1,0 +1,367 @@
+// luban.mvm.program.control: `mvm serve` -- a machine told what to do over openbus on standard input
+// (docs/program.md). The connection carries messages with handles, so that the kernel, its files and a
+// connection to a processors' provider travel with the call that starts the machine; openbus' frames are
+// the messages' bytes, a long one over several. The other end is the router: it welcomes this node, is
+// offered its endpoints, calls them and opens its streams.
+export module luban.mvm.program.control;
+
+import std;
+import luban.mvm;
+import luban.mvm.program.options;
+import luban.mvm.program.parts;
+import mcpplibs.os.file;
+import mcpplibs.os.random;
+import openbus;
+import openhal.cpu;
+import openhal.device;
+import openhal.virtio;
+import openkal.conn;
+import openkal.stream;
+import openkal.types;
+
+export namespace luban::mvm::program {
+
+// The port a guest finds the control connection at: /dev/virtio-ports/<name>.
+inline constexpr std::string_view kControlPort = "org.openhal.control";
+
+// The status the program ends with.
+int serve(const Serve& asked);
+
+}  // namespace luban::mvm::program
+
+module :private;
+
+namespace luban::mvm::program {
+
+namespace {
+
+namespace os = mcpplibs::os;
+using openbus::Fields;
+using openbus::Frame;
+using openbus::Kind;
+
+constexpr std::size_t kPiece = 4096;              // what every message connection carries
+constexpr std::size_t kKept = 1u << 20;           // of a stream nobody reads yet
+constexpr std::uint64_t kControlWindow = 65536;
+
+Frame frame(Kind kind, std::uint32_t channel, std::string payload = {}, openbus::Codec codec = openbus::Codec::fields) {
+    Frame f;
+    f.kind = static_cast<std::uint8_t>(kind);
+    f.channel = channel;
+    f.codec = static_cast<std::uint16_t>(codec);
+    f.payload = std::move(payload);
+    return f;
+}
+
+// The connection, frame by frame. Sending is safe from any thread; receiving is one thread's.
+class Bus {
+public:
+    explicit Bus(kal_conn connection) : connection_(connection) {}
+
+    void send(const Frame& f) {
+        const std::string bytes = openbus::encode(f);
+        const std::scoped_lock held{sending_};
+        for (std::size_t at = 0; at < bytes.size(); at += kPiece) {
+            std::string piece = bytes.substr(at, kPiece);
+            const kal_message out{sizeof(kal_message), piece.data(), piece.size(), nullptr, 0};
+            kal_uintptr sent = 0;
+            if (kal_conn_send(connection_, &out, &sent) != kal_ok) return;    // the other end has gone
+        }
+    }
+    // The next frame; nothing when the other end has gone or does not speak openbus.
+    std::optional<Frame> next() {
+        for (;;) {
+            auto decoded = decoder_.next();
+            if (!decoded) return std::nullopt;
+            if (*decoded) return std::move(**decoded);
+            std::array<char, 65536> bytes;
+            std::array<kal_handle, 16> handles;
+            kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
+            if (kal_conn_recv(connection_, &in) != kal_ok) return std::nullopt;
+            decoder_.feed({bytes.data(), in.len});
+            handles_.insert(handles_.end(), handles.begin(), handles.begin() + static_cast<std::ptrdiff_t>(in.count));
+        }
+    }
+    // The handles that came with the frames, in order; the caller's to release.
+    std::optional<std::vector<kal_handle>> take(std::size_t count) {
+        if (handles_.size() < count) return std::nullopt;
+        std::vector<kal_handle> taken(handles_.begin(), handles_.begin() + static_cast<std::ptrdiff_t>(count));
+        handles_.erase(handles_.begin(), handles_.begin() + static_cast<std::ptrdiff_t>(count));
+        return taken;
+    }
+    void drop_handles() {
+        for (const auto& h : handles_) kal_close(h);
+        handles_.clear();
+    }
+    // Ends the receive that waits; what is still to be said can be.
+    void stop_hearing() { kal::conn::shutdown(connection_, kal::conn::shut::read); }
+
+    void reply(std::uint32_t channel) {
+        send(frame(Kind::reply, channel));
+        send(frame(Kind::reply_end, channel));
+    }
+    void error(std::uint32_t channel, openbus::ErrorCode code, std::span<const std::string> reasons) {
+        Fields fields;
+        fields.add("code", std::string(openbus::name_of(code)));
+        fields.add("message", reasons.empty() ? std::string() : std::ranges::to<std::string>(std::views::join_with(reasons, std::string_view("; "))));
+        for (const auto& reason : reasons) fields.add("reason", reason);
+        send(frame(Kind::error, channel, fields.encode()));
+    }
+
+private:
+    kal_conn                 connection_;
+    std::mutex               sending_;
+    openbus::Decoder         decoder_;
+    std::deque<kal_handle>   handles_;
+};
+
+// What this node sends on a stream the other end opened, within what it has granted. What is said
+// before the stream is open waits.
+class Outlet {
+public:
+    explicit Outlet(Bus& bus) : bus_(bus) {}
+
+    void say(std::span<const std::byte> bytes) {
+        const std::scoped_lock held{lock_};
+        for (const auto b : bytes) waiting_.push_back(static_cast<char>(b));
+        flush();
+        if (waiting_.size() > kKept) waiting_.erase(0, waiting_.size() - kKept);
+    }
+    void open(std::uint32_t channel, std::uint64_t window) {
+        const std::scoped_lock held{lock_};
+        channel_ = channel;
+        window_ = window;
+        flush();
+    }
+    void grant(std::uint32_t channel, std::uint64_t bytes) {
+        const std::scoped_lock held{lock_};
+        if (channel_ != channel) return;
+        window_ += bytes;
+        flush();
+    }
+    void close(std::uint32_t channel) {
+        const std::scoped_lock held{lock_};
+        if (channel_ == channel) channel_.reset();
+    }
+
+private:
+    void flush() {
+        std::size_t sent = 0;
+        while (channel_ && window_ > 0 && sent < waiting_.size()) {
+            const auto length = std::min<std::uint64_t>({window_, waiting_.size() - sent, kPiece - openbus::kHeaderSize});
+            bus_.send(frame(Kind::stream_data, *channel_, waiting_.substr(sent, length), openbus::Codec::raw));
+            window_ -= length;
+            sent += length;
+        }
+        waiting_.erase(0, sent);
+    }
+    Bus&                         bus_;
+    std::mutex                   lock_;
+    std::optional<std::uint32_t> channel_;
+    std::uint64_t                window_ { 0 };
+    std::string                  waiting_;
+};
+
+// Whether a call's target is this node's endpoint `name`: a router may have made the path absolute.
+bool names(std::string_view path, std::string_view name) {
+    return path == name || (path.size() > name.size() && path.ends_with(name) && path[path.size() - name.size() - 1] == '/');
+}
+
+class Session {
+public:
+    Session(Bus& bus, const Serve& asked)
+        : bus_(bus), asked_(asked), console_out_(bus), control_out_(bus),
+          console_([this](std::span<const std::byte> b) { console_out_.say(b); }),
+          control_(std::string(kControlPort), [this](std::span<const std::byte> b) { control_out_.say(b); }),
+          control_in_(control_, [this](std::span<const std::byte> b) { return control_.input(b); },
+                      [this](std::size_t taken) { credit(taken); }),
+          random_(random_source()) {}
+
+    void heard(const Frame& f) {
+        switch (f.known()) {
+            case Kind::welcome: return offer();
+            case Kind::call: return call(f);
+            case Kind::stream_open: return open(f);
+            case Kind::stream_data:
+                if (f.channel == control_channel_ && machine_) {
+                    auto bytes = std::as_bytes(std::span(f.payload));
+                    machine_->post([this, typed = std::vector<std::byte>(bytes.begin(), bytes.end())] { control_in_.give(typed); });
+                }
+                return;
+            case Kind::credit: {
+                const auto fields = Fields::decode(f.payload);
+                const auto bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(fields ? fields->number("bytes") : 0, 0));
+                console_out_.grant(f.channel, bytes);
+                control_out_.grant(f.channel, bytes);
+                return;
+            }
+            case Kind::stream_close:
+                console_out_.close(f.channel);
+                control_out_.close(f.channel);
+                if (f.channel == control_channel_) control_channel_ = 0;
+                return;
+            case Kind::ping: return bus_.send(frame(Kind::pong, f.channel));
+            default: return;
+        }
+    }
+    // The other end has gone: the machine is turned off. The status, when it has ended or none was made.
+    int gone() {
+        if (machine_) machine_->power_off();
+        if (runner_.joinable()) runner_.join();
+        return status_;
+    }
+
+private:
+    void offer() {
+        std::uint32_t channel = 1;
+        for (const auto& [path, kind] : {std::pair{"machine/start", "service"}, {"machine/pause", "service"},
+                                         {"machine/resume", "service"}, {"machine/power-off", "service"},
+                                         {"machine/console", "stream"}, {"machine/control", "stream"},
+                                         {"machine/ended", "topic"}}) {
+            Fields fields;
+            fields.add("path", path).add("kind", kind).add("codec", "2");
+            bus_.send(frame(Kind::offer, ++channel, fields.encode()));
+        }
+    }
+
+    void call(const Frame& f) {
+        const auto envelope = openbus::open_envelope(f.payload);
+        const std::string path = envelope ? envelope->fields.value("path") : std::string();
+        const auto wrong = [&](openbus::ErrorCode code, std::string why) { bus_.error(f.channel, code, std::array{std::move(why)}); };
+        if (names(path, "machine/start")) {
+            const auto body = Fields::decode(envelope->body);
+            if (!body) return wrong(openbus::ErrorCode::malformed, "the call's fields cannot be read");
+            if (machine_) return wrong(openbus::ErrorCode::taken, "a machine is already started");
+            return start(f.channel, *body);
+        }
+        const bool pause = names(path, "machine/pause"), resume = names(path, "machine/resume"), off = names(path, "machine/power-off");
+        if (!pause && !resume && !off) return wrong(openbus::ErrorCode::not_found, std::format("there is no `{}` here", path));
+        if (!machine_) return wrong(openbus::ErrorCode::not_found, "no machine is started");
+        if (pause) return machine_->pause([this, channel = f.channel] { bus_.reply(channel); });
+        bus_.reply(f.channel);    // before it: `machine/ended` comes after the reply to what ended it
+        if (resume) machine_->resume();
+        else machine_->power_off();
+    }
+
+    void open(const Frame& f) {
+        const auto envelope = openbus::open_envelope(f.payload);
+        const std::string path = envelope ? envelope->fields.value("path") : std::string();
+        const auto window = static_cast<std::uint64_t>(std::max<std::int64_t>(envelope ? envelope->fields.number("credit") : 0, 0));
+        const auto accept = [&](std::uint64_t bytes) {
+            Fields fields;
+            fields.add("bytes", static_cast<std::int64_t>(bytes));
+            bus_.send(frame(Kind::credit, f.channel, fields.encode()));
+        };
+        if (names(path, "machine/console")) {
+            accept(0);    // the console is only read
+            console_out_.open(f.channel, window);
+        } else if (names(path, "machine/control")) {
+            control_channel_ = f.channel;
+            accept(kControlWindow);
+            control_out_.open(f.channel, window);
+        } else {
+            bus_.error(f.channel, openbus::ErrorCode::not_found, std::array{std::format("there is no `{}` here", path)});
+        }
+    }
+
+    // What the guest has taken of the control stream may be sent again.
+    void credit(std::size_t taken) {
+        if (control_channel_ == 0) return;
+        Fields fields;
+        fields.add("bytes", static_cast<std::int64_t>(taken));
+        bus_.send(frame(Kind::credit, control_channel_, fields.encode()));
+    }
+
+    // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
+    // connection to a processors' provider when `provider` is 1.
+    void start(std::uint32_t channel, const Fields& asked) {
+        const bool files = asked.number("initial-files") == 1, given = asked.number("provider") == 1;
+        const auto handles = bus_.take(1u + files + given);
+        if (!handles) return bus_.error(channel, openbus::ErrorCode::malformed, std::array{std::string("the call did not bring its handles")});
+        std::vector<std::string> why;
+        const auto read = [&](kal_handle handle) {
+            auto bytes = handle.kind == kal::kind::file ? contents(os::file::adopt(handle.h))
+                                                        : std::unexpected<std::string>("what was given is not a file");
+            if (!bytes) why.push_back(bytes.error());
+            return bytes.value_or(std::vector<std::byte>{});
+        };
+        const auto kernel = read((*handles)[0]);
+        const auto initial_files = files ? read((*handles)[1]) : std::vector<std::byte>{};
+
+        MachineSpec spec;
+        spec.processors = static_cast<std::uint32_t>(std::clamp<std::int64_t>(asked.number("processors", 1), 0, 0xffffffff));
+        spec.memory_bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(asked.number("memory", 512ll << 20), 0));
+        spec.kernel.command_line = asked.value("command-line");
+        spec.kernel.initial_files = files;
+        spec.kernel.boot = recognize(kernel).value_or(Boot::linux_x86_64);
+        if (asked.value("boot") == name_of(Boot::multiboot)) spec.kernel.boot = Boot::multiboot;
+        else if (asked.value("boot") == name_of(Boot::linux_x86_64)) spec.kernel.boot = Boot::linux_x86_64;
+        for (const auto tag : asked.all("share")) spec.shares.push_back({.tag = std::string(tag), .write = true});
+        for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
+        if (spec.devices.empty()) spec.devices = {"console", "random", "control"};
+
+        std::uintptr_t processors = 0;
+        if (given) processors = handles->back().h;
+        else if (auto started = start_processors(asked_.provider)) {
+            processors = started->connection;
+            processors_ = std::move(*started);
+        } else why.push_back(started.error());
+        if (!why.empty()) {
+            if (processors) kal_close(kal_handle{kal::kind::conn, processors});
+            return bus_.error(channel, openbus::ErrorCode::denied, why);
+        }
+
+        auto machine = Machine::start(spec, {kernel, initial_files},
+                                      {.processors = processors, .devices = {&console_, random_.get(), &control_in_},
+                                       .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
+        if (!machine) return bus_.error(channel, openbus::ErrorCode::denied, machine.error());
+        machine_.emplace(std::move(*machine));
+        bus_.reply(channel);
+        runner_ = std::thread([this] {
+            const Ended ended = machine_->wait();
+            status_ = status_of(ended.how);
+            Fields envelope;
+            envelope.add("path", "machine/ended").add("how", std::string(openhal::cpu::name_of(ended.how))).add("reason", ended.reason);
+            std::string value(8, '\0');
+            value[0] = static_cast<char>(ended.how);
+            bus_.send(frame(Kind::event, 0, openbus::address(envelope, value), openbus::Codec::raw));
+            bus_.stop_hearing();    // one process, one machine: it has ended, and so does this
+        });
+    }
+
+    Bus&                                   bus_;
+    const Serve&                           asked_;
+    Outlet                                 console_out_, control_out_;
+    std::atomic<std::uint32_t>             control_channel_ { 0 };
+    openhal::virtio::Console               console_;
+    openhal::virtio::Control               control_;
+    Fed                                    control_in_;
+    std::unique_ptr<openhal::virtio::Random> random_;
+    std::optional<Processors>              processors_;
+    std::optional<Machine>                 machine_;
+    std::thread                            runner_;
+    std::atomic<int>                       status_ { 1 };
+};
+
+}  // namespace
+
+int serve(const Serve& asked) {
+    kal_conn connection {};
+    if (kal_conn_adopt(kal_stdin(), kal::conn::messages_with_handles.bits, &connection) != kal_ok) {
+        std::println(std::cerr, "mvm: standard input is not a connection to be told over");
+        return 2;
+    }
+    Bus bus{connection};
+    const auto session = std::make_unique<Session>(bus, asked);
+    {
+        Fields hello;
+        hello.add("openbus", std::string(openbus::kVersion)).add("node", mcpplibs::os::random::hex(16).value_or("mvm"));
+        hello.add("name", "mvm").add("transport", "descriptors");
+        bus.send(frame(Kind::hello, 1, hello.encode()));
+    }
+    while (const auto f = bus.next()) session->heard(*f);
+    bus.drop_handles();
+    return session->gone();
+}
+
+}  // namespace luban::mvm::program

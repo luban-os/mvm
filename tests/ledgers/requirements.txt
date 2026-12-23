@@ -30,9 +30,11 @@ MVM-ENDINGS
 # a machine is paused, resumed and turned off from any thread, and waits for what its caller watches
 MVM-CONTROL
 
-# with KVM, a Linux starts its first program on two processors and powers the machine off; no device's
-# registers cross the connection when it has no devices
-MVM-KVM-LINUX
+# `mvm run` starts the kernel its command line names, says what it did not understand, and ends with a
+# status that says how the machine ended
+MVM-PROGRAM-RUN
 
-# with KVM, a kernel that is not Linux, started the multiboot way, runs
-MVM-KVM-MULTIBOOT
+# `mvm serve` is a node of openbus on the connection it is given: it offers its endpoints, starts the one
+# machine with the handles the call brings or refuses it with every reason, gives the console as a stream,
+# pauses, resumes and turns off, and tells how the machine ended
+MVM-PROGRAM-CONTROL

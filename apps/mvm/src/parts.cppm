@@ -1,0 +1,166 @@
+// luban.mvm.program.parts: what both ways of running `mvm` put a machine together from: files, the
+// processors' provider, the devices and the statuses.
+export module luban.mvm.program.parts;
+
+import std;
+import mcpplibs.os.env;
+import mcpplibs.os.file;
+import mcpplibs.os.process;
+import mcpplibs.os.random;
+import openhal.cpu;
+import openhal.device;
+import openhal.virtio;
+import openkal.conn;
+import openkal.fs;
+import openkal.types;
+
+export namespace luban::mvm::program {
+
+// The whole of an open file -- from its first byte, wherever its position is -- or of the file at `path`.
+std::expected<std::vector<std::byte>, std::string> contents(mcpplibs::os::file file);
+std::expected<std::vector<std::byte>, std::string> contents(const std::string& path);
+
+// The processors' provider, started with its end of a connection. The machine's end is `connection`,
+// which whoever takes it releases. The program ends with this one.
+struct Processors {
+    mcpplibs::os::process::process program;
+    std::uintptr_t                 connection { 0 };
+};
+// `named`, or the one MVM_PROVIDER names, or `openhal-cpu-kvm` beside this program or on PATH.
+std::expected<Processors, std::string> start_processors(const std::string& named);
+
+// A device that is given bytes from outside. What it has no room for waits here; the guest reading
+// shows as a notification, after which more is given.
+class Fed final : public openhal::device::Device {
+public:
+    using Input = std::function<std::size_t(std::span<const std::byte>)>;    // how many are taken
+    using Taken = std::function<void(std::size_t)>;
+    Fed(openhal::device::Device& inner, Input input, Taken taken = {})
+        : inner_(inner), input_(std::move(input)), taken_(std::move(taken)) {}
+
+    void give(std::span<const std::byte> bytes);
+
+    openhal::device::Description describe() const override { return inner_.describe(); }
+    void attach(openhal::device::Memory memory, openhal::device::Line line) override { inner_.attach(memory, std::move(line)); }
+    void read(std::uint64_t offset, std::span<std::byte> into) override { inner_.read(offset, into); }
+    void write(std::uint64_t offset, std::span<const std::byte> from) override;
+    void notify() override;
+
+private:
+    void push();
+    openhal::device::Device& inner_;
+    Input                    input_;
+    Taken                    taken_;
+    std::deque<std::byte>    waiting_;
+};
+
+std::unique_ptr<openhal::virtio::Random> random_source();
+
+// The status `mvm` ends with after a machine that ended so. 1 is a machine that was not made.
+int status_of(openhal::cpu::End how);
+
+}  // namespace luban::mvm::program
+
+module :private;
+
+namespace luban::mvm::program {
+
+namespace os = mcpplibs::os;
+
+std::expected<std::vector<std::byte>, std::string> contents(os::file file) {
+    constexpr std::size_t kPart = 1u << 20;
+    std::vector<std::byte> bytes;
+    for (;;) {
+        const std::size_t have = bytes.size();
+        bytes.resize(have + kPart);
+        const auto got = kal_fs_read_at(kal_file{file.handle()}, bytes.data() + have, kPart, have);
+        if (got < 0) return std::unexpected("it cannot be read");
+        bytes.resize(have + static_cast<std::size_t>(got));
+        if (got == 0) return bytes;
+    }
+}
+
+std::expected<std::vector<std::byte>, std::string> contents(const std::string& path) {
+    auto file = os::file::open(path);
+    if (!file) return std::unexpected(std::format("`{}`: {}", path, file.error().message()));
+    auto bytes = contents(std::move(*file));
+    if (!bytes) return std::unexpected(std::format("`{}`: {}", path, bytes.error()));
+    return bytes;
+}
+
+std::expected<Processors, std::string> start_processors(const std::string& named) {
+    constexpr std::string_view kName = "openhal-cpu-kvm";
+    std::filesystem::path program = named;
+    if (program.empty())
+        if (const auto* set = std::getenv("MVM_PROVIDER")) program = set;
+    if (program.empty()) {
+        std::error_code ignored;
+        if (const auto image = os::env::image(); image && std::filesystem::exists(image->parent_path() / kName, ignored))
+            program = image->parent_path() / kName;
+        else if (const auto found = os::env::find_executable(kName)) program = *found;
+        else return std::unexpected(std::format("no processors' provider: `{}` is neither beside mvm nor on PATH", kName));
+    }
+    kal_conn mine {}, theirs {};
+    if (kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) != kal_ok)
+        return std::unexpected("no connection can be made for the processors' provider");
+    auto given = os::channel::endpoint::adopt(theirs.h);
+    os::process::spawn_options options;
+    options.program = program;
+    options.input_channel = &given;
+    options.out = options.err = os::process::stdio::inherit;
+    options.bound_lifetime = true;
+    auto started = os::process::process::spawn(options);
+    if (!started) {
+        kal_close(kal_handle{kal::kind::conn, mine.h});
+        return std::unexpected(std::format("`{}` cannot be started: {}", program.string(), started.error().message()));
+    }
+    return Processors{std::move(*started), mine.h};
+}
+
+void Fed::give(std::span<const std::byte> bytes) {
+    waiting_.append_range(bytes);
+    push();
+}
+
+void Fed::write(std::uint64_t offset, std::span<const std::byte> from) {
+    inner_.write(offset, from);
+    push();
+}
+
+void Fed::notify() {
+    inner_.notify();
+    push();
+}
+
+void Fed::push() {
+    std::size_t taken = 0;
+    while (!waiting_.empty()) {
+        std::array<std::byte, 4096> part;
+        const auto length = std::min(part.size(), waiting_.size());
+        std::copy_n(waiting_.begin(), length, part.begin());
+        const auto n = input_(std::span(part).first(length));
+        if (n == 0) break;
+        waiting_.erase(waiting_.begin(), waiting_.begin() + static_cast<std::ptrdiff_t>(n));
+        taken += n;
+    }
+    if (taken && taken_) taken_(taken);
+}
+
+std::unique_ptr<openhal::virtio::Random> random_source() {
+    return std::make_unique<openhal::virtio::Random>([](std::span<std::byte> out) {
+        if (!os::random::fill(out)) std::ranges::fill(out, std::byte{0});
+    });
+}
+
+int status_of(openhal::cpu::End how) {
+    switch (how) {
+        case openhal::cpu::End::power_off: return 0;
+        case openhal::cpu::End::reboot:    return 3;
+        case openhal::cpu::End::crashed:   return 4;
+        case openhal::cpu::End::stopped:   return 5;
+        case openhal::cpu::End::fault:     return 6;
+    }
+    return 6;
+}
+
+}  // namespace luban::mvm::program

@@ -1,0 +1,382 @@
+// mvm the program: told what to do over openbus, the test being the router; and run by hand. A pretended
+// provider shows the conversation on every system. With KVM (MVM_E2E_PROVIDER, MVM_E2E_KERNEL as for the
+// library's cases) a Linux is run by hand, its console typed at.
+import std;
+import mcpplibs.mtest;
+import mcpplibs.os.channel;
+import mcpplibs.os.env;
+import mcpplibs.os.file;
+import mcpplibs.os.process;
+import mcpplibs.os.random;
+import openbus;
+import openhal.cpu;
+import openkal.conn;
+import openkal.map;
+import openkal.process;
+import openkal.stream;
+import openkal.types;
+
+using namespace mcpplibs::mtest;
+namespace os = mcpplibs::os;
+namespace cpu = openhal::cpu;
+using openbus::Fields;
+using openbus::Frame;
+using openbus::Kind;
+
+namespace {
+
+// Starts `mvm` with `arguments`: itself, or, in an ok image, the loader and the image of it.
+void set_program(os::process::spawn_options& options, std::vector<std::string> arguments) {
+    const auto* given = std::getenv("MCPP_BIN_MVM");
+    if (!given) skip("the program is given by `mcpp test`");
+    if (const auto loader = os::env::loader()) {
+        options.program = *loader;
+        arguments.insert(arguments.begin(), given);
+    } else {
+        options.program = given;
+    }
+    options.args = std::move(arguments);
+}
+
+// ── a processors' provider that only says what one says ──────────────
+
+// Makes what is asked for, and once running writes `line` to the serial port.
+void pretend(kal_conn connection, std::string line) {
+    const auto say = [&](const cpu::Message& message, const kal_handle* handle = nullptr) {
+        auto bytes = cpu::encode(message);
+        kal_handle carried = handle ? *handle : kal_handle{};
+        const kal_message out{sizeof(kal_message), bytes.data(), bytes.size(), &carried, handle ? 1u : 0u};
+        kal_uintptr sent = 0;
+        kal_conn_send(connection, &out, &sent);
+    };
+    std::vector<kal_stream> kept;
+    const auto event = [&](bool machine_reads) {
+        kal_stream reads{}, writes{};
+        kal_process_pipe(&reads, &writes);
+        const kal_handle given{kal::kind::stream, machine_reads ? reads.h : writes.h};
+        say(cpu::Event{}, &given);
+        kal_close(kal_handle{kal::kind::stream_owned, given.h});
+        kept.push_back(machine_reads ? writes : reads);
+    };
+    say(cpu::Hello{.backend = "pretended", .processors = 4, .memory_bytes = 1ull << 30, .modes = {cpu::Mode::x86_32_protected}});
+    std::size_t written = 0;
+    bool running = false;
+    for (;;) {
+        std::array<std::byte, cpu::kMaxMessage> bytes;
+        std::array<kal_handle, 4> handles;
+        kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
+        if (kal_conn_recv(connection, &in) != kal_ok) break;
+        const auto message = cpu::decode(std::span(bytes).first(in.len));
+        if (!message) break;
+        for (std::size_t i = 0; i < in.count; ++i) kal_close(handles[i]);
+        if (std::holds_alternative<cpu::Create>(*message)) say(cpu::Created{});
+        else if (std::holds_alternative<cpu::Notify>(*message)) event(true);
+        else if (std::holds_alternative<cpu::Interrupt>(*message)) event(false);
+        else if (std::holds_alternative<cpu::Register>(*message)) say(cpu::Done{});
+        else if (std::holds_alternative<cpu::Pause>(*message)) say(cpu::Paused{});
+        else if (std::holds_alternative<cpu::Stop>(*message)) say(cpu::Ended{cpu::End::stopped, "asked to stop"});
+        if (std::holds_alternative<cpu::Run>(*message)) running = true;
+        // One byte of the line for each message from here on: the run, then each answer.
+        if (running && (std::holds_alternative<cpu::Run>(*message) || std::holds_alternative<cpu::Answer>(*message)) && written < line.size())
+            say(cpu::Access{0, cpu::Space::port, 0x3f8, 1, true, static_cast<std::uint8_t>(line[written++])});
+    }
+    for (const auto s : kept) kal_close(kal_handle{kal::kind::stream_owned, s.h});
+    kal_close(kal_handle{kal::kind::conn, connection.h});
+}
+
+// ── the router's side of the control connection ──────────────────────
+
+struct Router {
+    os::process::process program;
+    kal_conn             connection{};
+    openbus::Decoder     decoder;
+    std::string          console;
+    std::vector<std::string> offered;
+
+    explicit Router(std::vector<std::string> arguments) {
+        kal_conn mine{}, theirs{};
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
+        connection = mine;
+        auto given = os::channel::endpoint::adopt(theirs.h);
+        os::process::spawn_options options;
+        set_program(options, std::move(arguments));
+        options.input_channel = &given;
+        options.out = options.err = os::process::stdio::inherit;
+        options.bound_lifetime = true;
+        auto started = os::process::process::spawn(options);
+        expect(fatal(started.has_value()));
+        program = std::move(*started);
+    }
+    ~Router() {
+        if (connection.h) kal_close(kal_handle{kal::kind::conn, connection.h});
+    }
+    void send(Kind kind, std::uint32_t channel, std::string payload, std::span<kal_handle> handles = {}, std::uint16_t codec = 2) {
+        Frame f;
+        f.kind = static_cast<std::uint8_t>(kind);
+        f.channel = channel;
+        f.codec = codec;
+        f.flags = handles.empty() ? 0 : openbus::flag::descriptors;
+        f.payload = std::move(payload);
+        std::string bytes = openbus::encode(f);
+        const kal_message out{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
+        kal_uintptr sent = 0;
+        expect(kal_conn_send(connection, &out, &sent) == kal_ok);
+    }
+    void call(std::uint32_t channel, std::string_view path, const Fields& body = {}, std::span<kal_handle> handles = {}) {
+        send(Kind::call, channel, openbus::address(Fields{{"path", std::string("host/h/") + std::string(path)}}, body.encode()), handles);
+    }
+    void open(std::uint32_t channel, std::string_view path) {
+        send(Kind::stream_open, channel, openbus::address(Fields{{"path", std::string(path)}, {"credit", "65536"}}, {}));
+    }
+    std::optional<Frame> next() {
+        for (;;) {
+            auto decoded = decoder.next();
+            if (!decoded) return std::nullopt;
+            if (*decoded) return std::move(**decoded);
+            std::array<char, 65536> bytes;
+            std::array<kal_handle, 4> handles;
+            kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
+            if (kal_conn_recv(connection, &in) != kal_ok) return std::nullopt;
+            decoder.feed({bytes.data(), in.len});
+        }
+    }
+    // The next frame of `kind` on `channel`; what the console says meanwhile is kept.
+    std::optional<Frame> await(Kind kind, std::uint32_t channel) {
+        while (auto f = next()) {
+            if (f->is(Kind::stream_data) && f->channel == 7) console += f->payload;
+            if (f->is(Kind::offer)) offered.push_back(Fields::decode(f->payload)->value("path"));
+            if (f->is(kind) && f->channel == channel) return f;
+            if (f->is(Kind::error)) return f;
+        }
+        return std::nullopt;
+    }
+    void welcome() {
+        const auto hello = next();
+        expect(fatal(hello && hello->is(Kind::hello)));
+        expect(eq(Fields::decode(hello->payload)->value("openbus"), std::string("0.2")));
+        send(Kind::welcome, hello->channel, Fields{{"router", "test"}}.encode());
+    }
+};
+
+// A file that holds `bytes`, to be sent.
+os::file kept(const std::filesystem::path& at, std::span<const std::byte> bytes) {
+    {
+        std::ofstream out(at, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    auto file = os::file::open(at);
+    expect(fatal(file.has_value()));
+    return std::move(*file);
+}
+
+std::vector<std::byte> multiboot_kernel() {
+    std::vector<std::byte> image(512, std::byte{0xf4});
+    const std::array<std::uint32_t, 8> header {0x1badb002, 0x10000, 0u - 0x1badb002u - 0x10000u,
+                                               0x100000, 0x100000, 0x100200, 0x100200, 0x100020};
+    for (std::size_t i = 0; i < header.size(); ++i)
+        for (std::size_t b = 0; b < 4; ++b) image[4 * i + b] = static_cast<std::byte>(header[i] >> (8 * b));
+    return image;
+}
+
+std::string reason_of(const std::optional<Frame>& f) {
+    if (!f) return "no answer";
+    if (!f->is(Kind::error)) return std::string(openbus::name_of(f->known()));
+    const auto fields = Fields::decode(f->payload);
+    return fields->value("code") + ": " + fields->value("message");
+}
+
+// ── a Linux's first program, which reads a line of the console ───────
+
+void put(std::vector<std::byte>& out, std::uint64_t value, std::size_t size) {
+    for (std::size_t i = 0; i < size; ++i) out.push_back(static_cast<std::byte>(value >> (8 * i)));
+}
+
+// A static x86_64 program of Linux: says it is ready, reads a line, says it back, powers off.
+std::vector<std::byte> first_program() {
+    constexpr std::uint64_t kAt = 0x400000, kHeaders = 64 + 56;
+    std::vector<std::byte> code;
+    const auto bytes = [&](std::initializer_list<int> list) {
+        for (const int b : list) code.push_back(static_cast<std::byte>(b));
+    };
+    const auto set = [&](int opcode, std::uint32_t value) {
+        bytes({opcode});
+        put(code, value, 4);
+    };
+    constexpr int eax = 0xb8, edx = 0xba, esi = 0xbe, edi = 0xbf;
+    std::vector<std::pair<std::size_t, std::string_view>> texts;
+    const auto say = [&](std::string_view text) {    // write(1, text)
+        set(eax, 1); set(edi, 1);
+        bytes({0x48, 0x8d, 0x35});
+        put(code, 0, 4);
+        texts.emplace_back(code.size(), text);
+        set(edx, static_cast<std::uint32_t>(text.size()));
+        bytes({0x0f, 0x05});
+    };
+    bytes({0x48, 0x81, 0xec, 0x80, 0, 0, 0});                                            // sub rsp, 128
+    say("first: ready\n");
+    set(eax, 0); set(edi, 0); bytes({0x48, 0x89, 0xe6}); set(edx, 64); bytes({0x0f, 0x05});    // read(0, rsp, 64)
+    bytes({0x49, 0x89, 0xc4});                                                           // mov r12, rax
+    say("first: got ");
+    set(eax, 1); set(edi, 1); bytes({0x48, 0x89, 0xe6, 0x4c, 0x89, 0xe2, 0x0f, 0x05});   // write(1, rsp, r12)
+    set(eax, 16); set(edi, 1); set(esi, 0x5409); set(edx, 1); bytes({0x0f, 0x05});       // ioctl TCSBRK: drain
+    set(eax, 169); set(edi, 0xfee1dead); set(esi, 0x28121969); set(edx, 0x4321fedc); bytes({0x45, 0x31, 0xd2, 0x0f, 0x05});
+    bytes({0xeb, 0xfe});
+    for (const auto& [from, text] : texts) {
+        // The distance is the four bytes before `from`'s instruction ended: `from` counts from there.
+        const auto distance = static_cast<std::uint32_t>(code.size() - from);
+        for (std::size_t i = 0; i < 4; ++i) code[from - 4 + i] = static_cast<std::byte>(distance >> (8 * i));
+        for (const char c : text) code.push_back(static_cast<std::byte>(c));
+    }
+
+    std::vector<std::byte> elf;
+    put(elf, 0x00010102464c457full, 8); put(elf, 0, 8);
+    put(elf, 2, 2); put(elf, 62, 2); put(elf, 1, 4); put(elf, kAt + kHeaders, 8); put(elf, 64, 8); put(elf, 0, 8);
+    put(elf, 0, 4); put(elf, 64, 2); put(elf, 56, 2); put(elf, 1, 2); put(elf, 0, 2); put(elf, 0, 2); put(elf, 0, 2);
+    put(elf, 1, 4); put(elf, 5, 4); put(elf, 0, 8); put(elf, kAt, 8); put(elf, kAt, 8);
+    put(elf, kHeaders + code.size(), 8); put(elf, kHeaders + code.size(), 8); put(elf, 0x1000, 8);
+    elf.append_range(code);
+    return elf;
+}
+
+// An initramfs (cpio, "newc") that holds `init`.
+std::vector<std::byte> initramfs(std::span<const std::byte> init) {
+    std::vector<std::byte> out;
+    const auto entry = [&](std::string_view name, std::uint32_t mode, std::span<const std::byte> data) {
+        const std::string header = std::format("070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1,
+                                               mode, 0, 0, 1, 0, data.size(), 0, 0, 0, 0, name.size() + 1, 0);
+        for (const char c : header + std::string(name) + '\0') out.push_back(static_cast<std::byte>(c));
+        out.resize((out.size() + 3) / 4 * 4);
+        out.append_range(data);
+        out.resize((out.size() + 3) / 4 * 4);
+    };
+    entry("init", 0100755, init);
+    entry("TRAILER!!!", 0, {});
+    return out;
+}
+
+// A directory of the case's own, removed with it.
+struct Scratch {
+    std::filesystem::path at = std::filesystem::temp_directory_path() / ("mvm-test-" + mcpplibs::os::random::hex(8).value_or("x"));
+    Scratch() { std::filesystem::create_directories(at); }
+    ~Scratch() {
+        std::error_code ignored;
+        std::filesystem::remove_all(at, ignored);
+    }
+};
+
+const capability kvm{"kvm", {.path = {"/dev/kvm"}}};
+const capability provider{"kvm-provider", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
+const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
+
+}  // namespace
+
+UTest Program__ItIsToldWhatToDoOverOpenbus{"Program.ItIsToldWhatToDoOverOpenbus", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    Router router{{"serve"}};
+    router.welcome();
+    router.open(7, "machine/console");
+    router.call(1, "machine/pause");
+    expect(eq(reason_of(router.await(Kind::reply, 1)), std::string("not-found: no machine is started")));
+    router.call(2, "machine/nothing");
+    expect(reason_of(router.await(Kind::reply, 2)).starts_with("not-found"));
+
+    const auto start = [&](std::uint32_t channel, Fields fields) {
+        kal_conn mine{}, theirs{};
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
+        std::thread other(pretend, theirs, std::string("hello from inside\n"));
+        fields.add("provider", "1");
+        std::array<kal_handle, 2> handles {kal_handle{kal::kind::file, kernel.handle()}, kal_handle{kal::kind::conn, mine.h}};
+        router.call(channel, "machine/start", fields, handles);
+        kal_close(handles[1]);
+        return other;
+    };
+    auto refused = start(3, Fields{{"processors", "9"}, {"share", "app"}});
+    expect(eq(reason_of(router.await(Kind::reply, 3)),
+              std::string("denied: 9 processors are asked for, and 4 can be given; 1 directories are shared, and 0 can be")));
+    refused.join();
+
+    auto running = start(4, Fields{{"memory", "33554432"}});
+    expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));
+    while (router.console.size() < 18) {
+        const auto f = router.await(Kind::stream_data, 7);
+        if (!f || !f->is(Kind::stream_data)) break;
+    }
+    expect(eq(router.console, std::string("hello from inside\n")));
+    router.call(5, "machine/pause");
+    expect(eq(reason_of(router.await(Kind::reply, 5)), std::string("reply")));
+    router.call(6, "machine/resume");
+    expect(eq(reason_of(router.await(Kind::reply, 6)), std::string("reply")));
+    router.call(8, "machine/power-off");
+    expect(eq(reason_of(router.await(Kind::reply, 8)), std::string("reply")));
+    const auto ended = router.await(Kind::event, 0);
+    expect(fatal(ended.has_value()));
+    const auto envelope = openbus::open_envelope(ended->payload);
+    expect(eq(envelope->fields.value("path"), std::string("machine/ended")));
+    expect(eq(envelope->fields.value("how"), std::string("stopped")));
+    running.join();
+    const auto status = router.program.wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 5));
+    for (const std::string_view path : {"machine/start", "machine/control", "machine/ended"})
+        expect(std::ranges::contains(router.offered, path)) << path;
+}};
+
+UTest Program__WhatCannotBeRunIsSaid{"Program.WhatCannotBeRunIsSaid", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
+    const auto ran = [](std::vector<std::string> arguments) {
+        os::process::spawn_options options;
+        set_program(options, std::move(arguments));
+        options.out = options.err = os::process::stdio::pipe;
+        auto started = os::process::process::spawn(options);
+        expect(fatal(started.has_value()));
+        std::string said;
+        while (const auto part = started->read_error()) {
+            if (part->empty()) break;
+            said += *part;
+        }
+        const auto status = started->wait();
+        return std::pair{status ? status->code : -1, said};
+    };
+    const auto [usage, how] = ran({"run"});
+    expect(eq(usage, 2)) << how;
+    expect(how.contains("`mvm run` needs `--kernel`"));
+    const auto [missing, why] = ran({"run", "--kernel", "no-such-kernel"});
+    expect(eq(missing, 1)) << why;
+    expect(why.contains("`no-such-kernel`"));
+}};
+
+UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, clause{"MVM-PROGRAM-LINUX"}, kvm, provider, a_linux, [] {
+    const Scratch scratch;
+    kept(scratch.at / "initrd", initramfs(first_program()));
+    os::process::spawn_options options;
+    set_program(options, {"run", "--kernel", std::getenv("MVM_E2E_KERNEL"), "--initrd", (scratch.at / "initrd").string(), "--memory",
+                          "256M", "--provider", std::getenv("MVM_E2E_PROVIDER")});
+    options.in = options.out = os::process::stdio::pipe;
+    options.err = os::process::stdio::inherit;
+    options.bound_lifetime = true;
+    const auto since = std::chrono::steady_clock::now();
+    auto started = os::process::process::spawn(options);
+    expect(fatal(started.has_value()));
+    std::string said;
+    bool typed = false;
+    double ready = 0;
+    const auto until = since + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < until) {
+        const auto part = started->read_output_for(std::chrono::seconds(1));
+        if (!part) break;
+        if (!*part) continue;
+        if ((*part)->empty()) break;
+        said += **part;
+        if (!typed && said.contains("first: ready")) {
+            ready = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
+            expect(started->write("typed at it\n").has_value());
+            typed = true;
+        }
+    }
+    const auto status = started->wait_for(std::chrono::seconds(5));
+    const auto last = said.substr(said.size() - std::min<std::size_t>(said.size(), 2000));
+    expect(fatal(status && *status)) << last;
+    expect(eq((*status)->code, 0)) << last;
+    expect(said.contains("first: got typed at it")) << last;
+    std::println("first program ready after {:.0f} ms", ready);
+}};
