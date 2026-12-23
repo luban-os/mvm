@@ -21,7 +21,8 @@ MVM-SHARE-SAME
 MVM-SHARE-READ-ONLY
 
 # this system's compiler, from its own root shared with the machine, compiles 80 files into a shared
-# directory in at most twice the time it takes outside
+# directory in at most twice the time it takes outside: the median of five runs, each against one outside
+# made just before it
 MVM-SHARE-COMPILE
 
 # 100000 files opened one after another do not exhaust the program's descriptors

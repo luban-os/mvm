@@ -234,23 +234,22 @@ UTest Share__ACompilerOfThisSystemCompilesInIt{"Share.ACompilerOfThisSystemCompi
         "cd '{}' || exit\n"
         "rm -f f*.o; from=$(date +%s%N); ls f*.c | xargs -P 4 -n 5 /usr/bin/gcc -O0 -c; to=$(date +%s%N)\n"
         "echo \"R built $(ls f*.o | wc -l) ms $(( (to - from) / 1000000 ))\"\n", app);
-    std::vector<long long> outside;
-    const auto outside_once = [&] {
-        const auto ran = here(compile);
-        expect(fatal(ran.out.contains("R built 80 "))) << ran.out;
-        outside.push_back(number_after(ran.out, "R built 80 ms "));
-    };
-    outside_once();
-    const auto ran = inside(scratch, {{"app", app, ""}}, compile + compile);
-    outside_once();
-    outside_once();
-    expect(fatal(eq(ran.status, 0))) << last(ran.out);
-    const auto first = number_after(ran.out, "R built 80 ms ");
-    const auto again = number_after(ran.out.substr(ran.out.find("R built 80 ms ") + 1), "R built 80 ms ");
-    std::ranges::sort(outside);
-    std::println("80 files: {} ms inside, {} ms again; {} {} {} ms outside", first, again, outside[0], outside[1], outside[2]);
-    expect(fatal(gt(first, 0) && gt(again, 0))) << last(ran.out);
-    expect(le(first, 2 * outside[1])) << "at most twice the time it takes outside";
+    // Pairs of one run outside and one in a machine just started, so that both of a pair meet the same
+    // load; what is judged is the median of the pairs' ratios.
+    std::array<double, 5> ratios{};
+    for (auto& ratio : ratios) {
+        const auto native = here(compile);
+        expect(fatal(native.out.contains("R built 80 "))) << native.out;
+        const auto ran = inside(scratch, {{"app", app, ""}}, compile);
+        expect(fatal(eq(ran.status, 0))) << last(ran.out);
+        expect(fatal(ran.out.contains("R built 80 "))) << last(ran.out);
+        const auto outside = number_after(native.out, "R built 80 ms "), within = number_after(ran.out, "R built 80 ms ");
+        expect(fatal(gt(outside, 0) && gt(within, 0))) << last(ran.out);
+        ratio = static_cast<double>(within) / static_cast<double>(outside);
+        std::println("80 files: {} ms inside, {} ms outside, {:.2f} times", within, outside, ratio);
+    }
+    std::ranges::sort(ratios);
+    expect(le(ratios[2], 2.0)) << "at most twice the time it takes outside, in the median of five pairs";
 }};
 
 UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfterAnother", tag{"share"}, clause{"MVM-SHARE-MANY"}, kvm,
