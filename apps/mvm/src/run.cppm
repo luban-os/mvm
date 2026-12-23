@@ -36,7 +36,7 @@ int run(const Run& asked) {
         return 1;
     };
     std::vector<std::string> why;
-    const auto kernel = contents(asked.kernel);
+    auto kernel = contents(asked.kernel);
     if (!kernel) why.push_back(kernel.error());
     std::vector<std::byte> initial_files;
     if (!asked.initial_files.empty()) {
@@ -61,6 +61,9 @@ int run(const Run& asked) {
     auto machine = Machine::start(spec, {*kernel, initial_files},
                                   {.processors = processors->connection, .devices = {&typed, random.get()}, .serial = print});
     if (!machine) return refused(machine.error());
+    // They are in the machine's memory now.
+    kernel = std::vector<std::byte>{};
+    initial_files = std::vector<std::byte>{};
 
     // What is typed goes to the console; a kernel with no drivers reads the serial port.
     namespace terminal = mcpplibs::os::terminal;
