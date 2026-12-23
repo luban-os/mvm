@@ -5,6 +5,7 @@ tools/allowed.txt.
 
   layers     a module imports what allowed.txt lists and this repository's own modules, nothing else
   manifests  a package depends on what allowed.txt lists and on this repository's own packages
+             (`in <directory>` in allowed.txt: the lines after it hold in that directory only)
   system     no header, no preprocessor branch, no question about which system this is: the code asks
              what can be done here, never what the system is called
   layout     a module is one .cppm: its interface, then `module :private;` and the rest. No implementation
@@ -40,11 +41,13 @@ def files(root):
 
 
 def allowances(root):
-    rules = {"import": [], "depend": []}
+    rules, where = {"import": [], "depend": []}, root
     for line in (root / "tools/allowed.txt").read_text().splitlines():
         line = line.split("#")[0].split()
-        if line:
-            rules[line[0]].append(line[1])
+        if line and line[0] == "in":
+            where = root / line[1]
+        elif line:
+            rules[line[0]].append((where, line[1]))
     return rules
 
 
@@ -67,14 +70,15 @@ def dependency_tables(manifest):
 def check(root):
     rules, found, tracked = allowances(root), [], files(root)
     say = lambda rule, path, line, what: found.append(f"{rule}: {path.relative_to(root)}:{line}: {what}")
-    listed = lambda name, kind: any(fnmatch.fnmatchcase(name, pattern) for pattern in rules[kind])
+    listed = lambda f, name, kind: any(f.is_relative_to(where) and fnmatch.fnmatchcase(name, pattern)
+                                       for where, pattern in rules[kind])
 
     sources = [f for f in tracked if f.suffix in (".cppm", ".cpp", ".h", ".hpp", ".c")]
     text = {f: f.read_text(encoding="utf-8").splitlines() for f in sources}
     own = {m[1] for lines in text.values() for m in map(MODULE.match, lines) if m}
     for f, lines in text.items():
         for n, line in enumerate(lines, 1):
-            if (m := IMPORT.match(line)) and not (m[1].startswith(":") or m[1].split(":")[0] in own or listed(m[1], "import")):
+            if (m := IMPORT.match(line)) and not (m[1].startswith(":") or m[1].split(":")[0] in own or listed(f, m[1], "import")):
                 say("layers", f, n, f"imports {m[1]}, which tools/allowed.txt does not list")
             if HEADER.match(line):
                 say("system", f, n, "a header or a preprocessor branch")
@@ -105,7 +109,7 @@ def check(root):
                 inside = path is not None and (f.parent / path).resolve().is_relative_to(root.resolve())
                 if path is not None and not inside:
                     say("manifests", f, 1, f"{name} is taken from outside this repository")
-                elif not (inside and name in packages) and not listed(name, "depend"):
+                elif not (inside and name in packages) and not listed(f, name, "depend"):
                     say("manifests", f, 1, f"depends on {name}, which tools/allowed.txt does not list")
 
     for f in tracked:
