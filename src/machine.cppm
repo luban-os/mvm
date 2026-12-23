@@ -323,9 +323,11 @@ struct Machine::State {
     ~State() {
         // Before anything a device could use goes: what is still being answered for one is dropped.
         for (auto& p : placed) p.device->detach();
-        if (provider.h) kal::conn::shutdown(provider, kal::conn::shut::both);    // the provider ends the machine
-        waiter.close([](Source& s) {
-            if (s.message) return true;    // the shutdown above ended its receive
+        // The provider ends the machine. Where a connection of messages ends only whole, a thread that receives
+        // from it is left, and ends with the connection below.
+        const bool ended = provider.h && kal::conn::shutdown(provider, kal::conn::shut::both) == kal_ok;
+        waiter.close([ended](Source& s) {
+            if (s.message) return ended;
             // An event the guest signals is one the machine can signal too. What cannot be -- a pipe,
             // or a stream of the caller's -- ends when its other end does.
             const std::uint64_t one = 1;

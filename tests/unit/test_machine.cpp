@@ -48,7 +48,7 @@ public:
     }
     ~Provider() {
         join();
-        kal_close(kal_handle{kal::kind::conn, connection_.h});
+        if (connection_.h) kal_close(kal_handle{kal::kind::conn, connection_.h});
         for (const auto h : ours_) kal_close(kal_handle{kal::kind::stream_owned, h});
         if (!memory_.empty()) kal_map_release(memory_.data(), memory_.size());
     }
@@ -87,7 +87,11 @@ public:
         kal_stream_read(kal_stream{interrupt_[device]}, &count, sizeof count);
     }
     void end(cpu::End how, std::string why) { say(cpu::Ended{how, std::move(why)}); }
-    void hang_up() { kal::conn::shutdown(connection_, kal::conn::shut::both); }
+    // Ends as a provider that is gone does: with its connection, whole.
+    void hang_up() {
+        kal_close(kal_handle{kal::kind::conn, std::exchange(connection_.h, 0)});
+        gone_ = true;
+    }
     // Does what it is told until it is told to stop or the machine is gone.
     void idle() {
         while (!stopped && !gone_) hear();
