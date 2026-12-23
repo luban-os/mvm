@@ -93,9 +93,6 @@ public:
         for (const auto& h : handles_) kal_close(h);
         handles_.clear();
     }
-    // Ends the receive that waits; what is still to be said can be.
-    void stop_hearing() { kal::conn::shutdown(connection_, kal::conn::shut::read); }
-
     void reply(std::uint32_t channel) {
         send(frame(Kind::reply, channel));
         send(frame(Kind::reply_end, channel));
@@ -206,12 +203,12 @@ public:
             default: return;
         }
     }
-    // The other end has gone: the machine is turned off. The status, when it has ended or none was made.
+    // The other end has gone: the machine is turned off, and this program ends with it. The status when none
+    // was made.
     int gone() {
         if (machine_) machine_->power_off();
         if (runner_.joinable()) runner_.join();
-        if (contexts_) contexts_->leave();    // a request a file system still holds does not keep the program
-        return status_;
+        return 1;
     }
 
 private:
@@ -344,13 +341,15 @@ private:
         bus_.reply(channel);
         runner_ = std::thread([this] {
             const Ended ended = machine_->wait();
-            status_ = status_of(ended.how);
             Fields envelope;
             envelope.add("path", "machine/ended").add("how", std::string(openhal::cpu::name_of(ended.how))).add("reason", ended.reason);
             std::string value(8, '\0');
             value[0] = static_cast<char>(ended.how);
             bus_.send(frame(Kind::event, 0, openbus::address(envelope, value), openbus::Codec::raw));
-            bus_.stop_hearing();    // one process, one machine: it has ended, and so does this
+            // One process, one machine: it has ended, and so does this, although a receive still waits, which
+            // not every environment lets another context end.
+            std::fflush(nullptr);
+            std::_Exit(status_of(ended.how));
         });
     }
 
@@ -367,7 +366,6 @@ private:
     std::vector<std::unique_ptr<openhal::virtio::Share>> shares_;
     std::optional<Machine>                 machine_;    // after its devices: it goes before them
     std::thread                            runner_;
-    std::atomic<int>                       status_ { 1 };
 };
 
 }  // namespace
