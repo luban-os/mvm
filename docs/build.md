@@ -22,6 +22,8 @@ Cases that need the processor itself are skipped, saying what is missing. They a
 export MVM_E2E_PROVIDER=…/openhal-cpu-kvm       # ohal: mcpp build -p openhal-cpu-kvm
 export MVM_E2E_KERNEL=…/vmlinuz                 # a Linux for x86_64 with virtio-mmio and virtio-console
 export MVM_E2E_OPENARCH=…/switch                # openarch: examples/switch, --target x86_64-none-elf
+export MVM_E2E_OKRUN=…/bin/okrun                # a static okrun over openkal-linux 0.28.7 or later
+export MVM_E2E_IMAGE=…/e2e.oke                  # mcpp test --no-run -p apps/mvm --target x86_64-openkal
 MTEST_HOST=linux-kvm mtest run --set full && MTEST_HOST=linux-kvm mtest gate --set full
 ```
 

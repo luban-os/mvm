@@ -54,7 +54,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: bash tools/ci/tools.sh mcpp mtest
+      - run: bash tools/ci/tools.sh mcpp mtest okrun
       - name: The processors' provider and the kernels
         run: bash tools/ci/kvm.sh
       - name: Test

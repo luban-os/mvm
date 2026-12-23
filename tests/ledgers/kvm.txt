@@ -11,6 +11,11 @@ MVM-KVM-MULTIBOOT
 # with KVM, `mvm run` runs a Linux whose console is this program's input and output
 MVM-PROGRAM-LINUX
 
+# with KVM, a Linux whose initial files are the loader alone runs an ok image as its first program: it finds the
+# places at their names and writes where it may and only there, has a working loopback, speaks over the control
+# port, runs as the user it is given with the files its own, and its status is said on the console
+MVM-FIRST-PROGRAM
+
 # with KVM, a Linux finds a shared tree of a few thousand files identical one by one -- contents, modes (those
 # openkal tells apart: executable or not), modification times, links -- and what it creates, writes, renames
 # and removes in one is so here

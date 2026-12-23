@@ -52,6 +52,28 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 The provider is `--provider`, else the one `MVM_PROVIDER` names, else `openhal-cpu-kvm` beside `mvm` or on
 `PATH`. It ends with `mvm`.
 
+## A Linux with nothing but a loader
+
+Initial files that hold a static `okrun` as `/init`, and nothing else, make a Linux whose first program is
+the loader (openkal-linux). It takes what to start from the file `first` of the share named `first`, mounted
+at `/.first`; the head of openkal-linux's `src/first.cpp` states the lines.
+
+```bash
+mkdir initial && cp okrun initial/init && (cd initial && echo init | cpio -o -H newc) > loader.cpio
+mkdir first work && cp program.oke first/
+cat > first/first <<'END'
+place work rw /work
+as 1000 1000
+in /work
+run /.first/program.oke
+END
+mvm run --kernel vmlinuz --initrd loader.cpio --share first=first:ro --share work=work --owner 1000:1000
+```
+
+The program has the machine's control port as its input and output where there is one (`serve`), else the
+console (`run`). The console says `first: exit <n>` or `first: signal <n>` when it ends, and the machine is
+powered off: the status of `mvm` is the machine's, not the program's.
+
 ## Over a connection
 
 `mvm serve [--provider <program>]` is a node of [openbus](https://github.com/luban-os/base) 0.2 on the

@@ -1,20 +1,26 @@
 // mvm the program: told what to do over openbus, the test being the router; and run by hand. A pretended
 // provider shows the conversation on every system. With KVM (MVM_E2E_PROVIDER, MVM_E2E_KERNEL as for the
-// library's cases) a Linux is run by hand, its console typed at.
+// library's cases) a Linux is run by hand, its console typed at; and one whose initial files are the loader
+// alone (MVM_E2E_OKRUN, a static okrun of this system) runs this test image (MVM_E2E_IMAGE, built for
+// x86_64-openkal) as its first program.
 import std;
 import mcpplibs.mtest;
 import mcpplibs.os.channel;
 import mcpplibs.os.env;
 import mcpplibs.os.file;
+import mcpplibs.os.fs;
+import mcpplibs.os.net;
 import mcpplibs.os.process;
 import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
 import openkal.conn;
+import openkal.fs;
 import openkal.map;
 import openkal.process;
 import openkal.stream;
 import openkal.types;
+import luban.mvm;
 
 using namespace mcpplibs::mtest;
 namespace os = mcpplibs::os;
@@ -90,7 +96,7 @@ struct Router {
     os::process::process program;
     kal_conn             connection{};
     openbus::Decoder     decoder;
-    std::string          console;
+    std::string          console, control;    // what has come on the streams opened as 7 and 8
     std::vector<std::string> offered;
 
     explicit Router(std::vector<std::string> arguments) {
@@ -140,10 +146,11 @@ struct Router {
             decoder.feed({bytes.data(), in.len});
         }
     }
-    // The next frame of `kind` on `channel`; what the console says meanwhile is kept.
+    // The next frame of `kind` on `channel`; what the streams say meanwhile is kept.
     std::optional<Frame> await(Kind kind, std::uint32_t channel) {
         while (auto f = next()) {
             if (f->is(Kind::stream_data) && f->channel == 7) console += f->payload;
+            if (f->is(Kind::stream_data) && f->channel == 8) control += f->payload;
             if (f->is(Kind::offer)) offered.push_back(Fields::decode(f->payload)->value("path"));
             if (f->is(kind) && f->channel == channel) return f;
             if (f->is(Kind::error)) return f;
@@ -264,9 +271,92 @@ struct Scratch {
     }
 };
 
+// ── a machine's first program, run by the loader ─────────────────────
+
+// Whether a file of the name can be made, with something in it.
+bool writes(const char* name) {
+    std::ofstream out(name);
+    out << "from inside\n";
+    out.close();
+    return !out.fail();
+}
+
+// What a program on the other end of the loopback sends back.
+std::string over_loopback(std::string_view sent) {
+    auto listener = os::net::loopback_listener::listen();
+    if (!listener) return "no listener: " + listener.error().message();
+    std::thread echo([&] {
+        if (auto taken = listener->accept())
+            if (const auto read = taken->read()) std::ignore = taken->write(*read);
+    });
+    std::string back;
+    if (auto there = os::net::connect_loopback(listener->port())) {
+        std::ignore = there->write(sent);
+        back = there->read().value_or("");
+    }
+    echo.join();
+    return back;
+}
+
+// This test image as the first program of a machine: it says what it finds over its standard output, which is the
+// control port there, reads a line of it and ends with status 7.
+child first_guest{"first-guest", [](std::vector<std::string>) {
+    const auto say = [](const std::string& line) { std::cout << line << '\n' << std::flush; };
+    std::cerr << "first-guest: begins\n";
+    say("ready");
+    std::string typed;
+    std::getline(std::cin, typed);
+    say("typed " + typed);
+    say("cwd " + std::filesystem::current_path().string());
+    for (const auto& variable : os::env::variables()) say("variable " + variable);
+    std::ifstream status("/proc/self/status");
+    for (std::string line; std::getline(status, line);)
+        if (line.starts_with("Uid:") || line.starts_with("Gid:")) say(line.substr(0, line.find('\t', 5)));
+    std::string note, group;
+    std::getline(std::ifstream("/data/note"), note);
+    std::getline(std::ifstream("/proc/self/cgroup"), group);
+    say("note " + note);
+    say("group " + group);
+    // A shared tree written by a user that is not 0: its files are said to be that user's (`owner`).
+    say(std::format("writes {} {} {} {}", writes("/data/new"), writes("/work/made"), writes("/scratch/new"), writes("/.first/new")));
+    say("loopback " + over_loopback("there and back"));
+    // Where units are kept: a group of this user's, beside its own, with controllers handed down.
+    const std::filesystem::path unit {"/sys/fs/cgroup/first/probe"};
+    std::error_code ignored;
+    std::string controllers;
+    if (std::filesystem::create_directory(unit, ignored)) std::getline(std::ifstream(unit / "cgroup.controllers"), controllers);
+    std::filesystem::remove(unit, ignored);
+    say(std::format("unit {}", controllers.contains("pids")));
+    // The root is a mount that can be moved from under a program, as confining one does.
+    std::ifstream mounts("/proc/self/mounts");
+    for (std::string line; std::getline(mounts, line);)
+        if (line.contains(" / ")) say("root " + line.substr(0, line.find(' ', line.find(" / ") + 3)));
+    say("done");
+    return 7;
+}};
+
 const capability kvm{"kvm", {.path = {"/dev/kvm"}}};
 const capability provider{"kvm-provider", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
+const capability a_loader{"okrun", {.env = {{"MVM_E2E_OKRUN", "*"}}}};
+const capability an_image{"ok-image", {.env = {{"MVM_E2E_IMAGE", "*"}}}};
+
+// A directory of this system, to be given to a machine.
+kal_dir directory(const std::filesystem::path& at) {
+    const auto there = os::fs::locate(at);
+    expect(fatal(there.has_value()));
+    kal_dir opened{};
+    expect(fatal(kal_fs_open_dir(kal_dir{static_cast<kal_uintptr>(there->directory)}, there->relative.data(), there->relative.size(),
+                                 &opened) == kal_ok));
+    return opened;
+}
+
+std::vector<std::byte> whole(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    const auto view = std::as_bytes(std::span(bytes));
+    return {view.begin(), view.end()};
+}
 
 }  // namespace
 
@@ -403,4 +493,74 @@ UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, cl
     expect(eq((*status)->code, 0)) << last;
     expect(said.contains("first: got typed at it")) << last;
     std::println("first program ready after {:.0f} ms", ready);
+}};
+
+UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheLoader", tag{"program"}, clause{"MVM-FIRST-PROGRAM"},
+                                               kvm, provider, a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    for (const std::string_view name : {"first", "given", "work"}) std::filesystem::create_directory(scratch.at / name);
+    std::filesystem::copy_file(std::getenv("MVM_E2E_IMAGE"), scratch.at / "first" / "image.oke");
+    std::ofstream(scratch.at / "given" / "note") << "given to the machine\n";
+    std::ofstream(scratch.at / "first" / "first") << "place given ro /data\n"
+                                                    "place work rw /work\n"
+                                                    "memory 16777216 /scratch\n"
+                                                    "as 1000 1000\n"
+                                                    "in /work\n"
+                                                    "with GREETING=hello there\n"
+                                                    "run /.first/image.oke\n"
+                                                    "run --mtest-child\n"
+                                                    "run first-guest\n";
+    const auto loader = whole(std::getenv("MVM_E2E_OKRUN"));
+    const std::array<luban::mvm::InitialFile, 1> files {luban::mvm::InitialFile{"init", loader, true}};
+    const auto archive = luban::mvm::initial_archive(files);
+    expect(fatal(archive.has_value()));
+    auto initrd = kept(scratch.at / "initrd", *archive);
+    auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
+    expect(fatal(kernel.has_value()));
+
+    Router router{{"serve", "--provider", std::getenv("MVM_E2E_PROVIDER")}};
+    router.welcome();
+    router.open(7, "machine/console");
+    router.open(8, "machine/control");
+    std::array<kal_handle, 5> handles {kal_handle{kal::kind::file, kernel->handle()}, kal_handle{kal::kind::file, initrd.handle()},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "first").h},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "given").h},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "work").h}};
+    Fields asked {{"memory", "536870912"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"}, {"initial-files", "1"},
+                  {"owner", "1000:1000"}};
+    asked.add("share", "first:ro").add("share", "given:ro").add("share", "work");
+    const auto since = std::chrono::steady_clock::now();
+    router.call(1, "machine/start", asked, handles);
+    for (std::size_t i = 2; i < handles.size(); ++i) kal_close(handles[i]);
+    const auto reply = router.await(Kind::reply, 1);
+    expect(fatal(eq(reason_of(reply), std::string("reply"))));
+    const auto until = [&](const std::string& said, std::string_view word) {
+        while (!said.contains(word))
+            if (const auto f = router.next(); !f) return false;
+            else if (f->is(Kind::stream_data)) (f->channel == 7 ? router.console : router.control) += f->payload;
+            else if (f->is(Kind::event)) return false;
+        return true;
+    };
+    expect(fatal(until(router.control, "ready\n"))) << router.console;
+    std::println("the first program's first line {} ms after the machine was asked for",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count());
+    router.send(Kind::stream_data, 8, "typed at it\n", {}, 1);
+    const auto ended = router.await(Kind::event, 0);
+    expect(fatal(ended.has_value())) << router.console;
+    expect(eq(openbus::open_envelope(ended->payload)->fields.value("how"), std::string("powered off")));
+    const auto status = router.program.wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 0));
+
+    const auto said = router.control;
+    for (const std::string_view line : {"typed typed at it", "cwd /work", "variable GREETING=hello there", "Uid:\t1000", "Gid:\t1000",
+                                        "note given to the machine", "group 0::/first/openkal.program",
+                                        "writes false true true false", "loopback there and back", "unit true",
+                                        "root root / tmpfs", "done"})
+        expect(said.contains(std::format("{}\n", line))) << line << "\nof:\n" << said << router.console;
+    expect(eq(std::ranges::distance(std::views::split(std::string_view(said), std::string_view("\nvariable "))), 2z)) << said;
+    expect(router.console.contains("first: exit 7")) << router.console;
+    std::string made;
+    std::getline(std::ifstream(scratch.at / "work" / "made"), made);
+    expect(eq(made, std::string("from inside")));
 }};
