@@ -1,6 +1,6 @@
 # Building and testing
 
-`mcpp build` builds the library, `mcpp build -p apps/mvm` the program. `openhal`, `openhal-virtio` and
+`mcpp build` builds the library, `mcpp build -p apps/mvm` the program. `openhal`, `openhal.virtio` and
 `openbus` are taken from their repositories at the commits the manifests name.
 
 ```bash
