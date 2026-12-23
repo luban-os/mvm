@@ -5,6 +5,8 @@ set -uo pipefail
 if [ -f "${1:-}/programs/mvm.oke" ]; then
   export MCPP_BIN_MVM="$(cd "$1" && pwd)/programs/mvm.oke"
 fi
+# What carried them here keeps no permissions, and a program may start an image by its name.
+find "${1:?usage: run.sh <directory>}" -name '*.oke' -exec chmod +x {} +
 status=0; ran=0
 for image in "${1:?usage: run.sh <directory>}"/*.oke; do
   [ -f "$image" ] || continue
