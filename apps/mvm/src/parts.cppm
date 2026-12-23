@@ -63,8 +63,9 @@ std::unique_ptr<openhal::virtio::Random> random_source();
 std::expected<kal_dir, std::string> open_directory(const std::string& path);
 
 // The device a kernel mounts `share.tag` by: every request is answered by xfs's file service over
-// `directory` (which becomes the device's) on the machine's contexts.
-std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, kal_dir directory, Contexts::Runner run);
+// `directory` (which becomes the device's) on the machine's contexts, every file said to be `owner`'s.
+std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, const Owner& owner, kal_dir directory,
+                                                         Contexts::Runner run);
 
 // The status `mvm` ends with after a machine that ended so. 1 is a machine that was not made.
 int status_of(openhal::cpu::End how);
@@ -175,7 +176,8 @@ std::expected<kal_dir, std::string> open_directory(const std::string& path) {
     return out;
 }
 
-std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, kal_dir directory, Contexts::Runner run) {
+std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, const Owner& owner, kal_dir directory,
+                                                         Contexts::Runner run) {
     namespace serve = luban::xfs::serve;
     // Held by the device and by every request being answered: the last one closes the directory.
     struct Service {
@@ -184,7 +186,8 @@ std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& 
         Service(kal_dir dir, const serve::Options& options) : directory(dir), server(dir, options) {}
         ~Service() { kal::fs::close(directory); }
     };
-    const auto service = std::make_shared<Service>(directory, serve::Options{.unchanging = share.steady, .read_only = !share.write});
+    const auto service = std::make_shared<Service>(directory, serve::Options{.unchanging = share.steady, .read_only = !share.write,
+                                                                             .user = owner.user, .group = owner.group});
     openhal::device::Submit submit = [service, run = std::move(run)](std::span<const openhal::device::Bytes> request,
                                                                      std::span<const openhal::device::MutableBytes> reply,
                                                                      openhal::device::Done done) {

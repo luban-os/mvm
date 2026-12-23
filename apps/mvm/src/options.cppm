@@ -14,6 +14,12 @@ struct SharedDirectory {
 // Takes `:ro` or `:steady` off the end of `text`, into `share`.
 void take_mode(std::string_view& text, SharedDirectory& share);
 
+// Whom the files of the shared directories are said to belong to inside the machine.
+struct Owner {
+    std::uint32_t user { 0 };
+    std::uint32_t group { 0 };
+};
+
 struct Run {
     std::string                  kernel, initial_files;
     std::optional<std::string>   command_line;
@@ -21,6 +27,7 @@ struct Run {
     std::vector<SharedDirectory> shares;
     std::uint32_t                processors { 1 };
     std::uint64_t                memory_bytes { 512ull << 20 };
+    Owner                        owner;
 };
 
 struct Serve {
@@ -34,12 +41,15 @@ using Command = std::variant<Help, Run, Serve>;
 // The command line after the program's name. The error says what was not understood.
 std::expected<Command, std::string> parse(std::span<const std::string> arguments);
 
+// `<uid>:<gid>`.
+std::optional<Owner> owner_of(std::string_view text);
+
 // A size: a number of bytes, or one with K, M or G (of 1024).
 std::optional<std::uint64_t> size_of(std::string_view text);
 
 inline constexpr std::string_view kUsage =
     "mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]\n"
-    "        [--share <name>=<directory>[:ro|:steady]] [--provider <program>]\n"
+    "        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]\n"
     "mvm serve [--provider <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
@@ -81,6 +91,15 @@ void take_mode(std::string_view& text, SharedDirectory& share) {
     }
 }
 
+std::optional<Owner> owner_of(std::string_view text) {
+    const auto colon = text.find(':');
+    if (colon == std::string_view::npos) return std::nullopt;
+    const auto user = number<std::uint32_t>(text.substr(0, colon));
+    const auto group = number<std::uint32_t>(text.substr(colon + 1));
+    if (!user || !group) return std::nullopt;
+    return Owner{*user, *group};
+}
+
 std::optional<std::uint64_t> size_of(std::string_view text) {
     int shift = 0;
     if (!text.empty()) {
@@ -103,7 +122,8 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         const std::string& option = arguments[i];
         const bool known = option == "--provider"
                            || (verb == "run" && (option == "--kernel" || option == "--initrd" || option == "--append"
-                                                 || option == "--share" || option == "--processors" || option == "--memory"));
+                                                 || option == "--share" || option == "--owner" || option == "--processors"
+                                                 || option == "--memory"));
         if (!known) return std::unexpected(std::format("`mvm {}` has no `{}`", verb, option));
         if (++i == arguments.size()) return std::unexpected(std::format("`{}` needs a value", option));
         const std::string& value = arguments[i];
@@ -112,6 +132,11 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         else if (option == "--kernel") run.kernel = value;
         else if (option == "--initrd") run.initial_files = value;
         else if (option == "--append") run.command_line = value;
+        else if (option == "--owner") {
+            const auto owner = owner_of(value);
+            if (!owner) return wrong("<uid>:<gid>");
+            run.owner = *owner;
+        }
         else if (option == "--processors") {
             const auto n = number<std::uint32_t>(value);
             if (!n) return wrong("a number of processors");

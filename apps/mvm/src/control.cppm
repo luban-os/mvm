@@ -272,6 +272,7 @@ private:
         bus_.send(frame(Kind::credit, control_channel_, fields.encode()));
     }
 
+    // The files of every shared directory are said to be `owner`'s (`<uid>:<gid>`; user and group 0 unless said).
     // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
     // directory for each `share` field (`<name>[:ro|:steady]`), in their order, then a connection to a
     // processors' provider when `provider` is 1.
@@ -297,6 +298,11 @@ private:
         const auto kernel = read((*handles)[0]);
         const auto initial_files = files ? read((*handles)[1]) : std::vector<std::byte>{};
 
+        Owner owner;
+        if (const std::string said = asked.value("owner"); !said.empty()) {
+            if (const auto given_to = owner_of(said)) owner = *given_to;
+            else why.push_back(std::format("`{}` is not <uid>:<gid>", said));
+        }
         MachineSpec spec;
         spec.processors = static_cast<std::uint32_t>(std::clamp<std::int64_t>(asked.number("processors", 1), 0, 0xffffffff));
         spec.memory_bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(asked.number("memory", 512ll << 20), 0));
@@ -314,7 +320,7 @@ private:
             const kal_handle directory = (*handles)[1u + files + i];
             spec.shares.push_back({.tag = shared[i].tag, .write = shared[i].write, .steady = shared[i].steady});
             if (directory.kind != kal::kind::dir) why.push_back(std::format("what was given to share as `{}` is not a directory", shared[i].tag));
-            else if (contexts_) shares_.push_back(shared_directory(shared[i], kal_dir{directory.h}, contexts_->runner()));
+            else if (contexts_) shares_.push_back(shared_directory(shared[i], owner, kal_dir{directory.h}, contexts_->runner()));
         }
         for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
         if (spec.devices.empty()) spec.devices = {"console", "random", "control"};

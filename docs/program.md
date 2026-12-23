@@ -7,7 +7,7 @@ One process holds one machine. Its processors are a provider's, in a process of 
 
 ```text
 mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]
-        [--share <name>=<directory>[:ro|:steady]] [--provider <program>]
+        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
 ```
 
 - The kernel is a Linux for x86_64 with a 64-bit entry, or an image with a multiboot header that says where
@@ -33,7 +33,8 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 | `:ro` | reads; a write is refused | seen inside |
 | `:steady` | reads; keeps every answer | it does not: nothing changes it while the machine runs |
 
-- Every file belongs to user and group 0.
+- Every file belongs to user and group 0, or to those `--owner <uid>:<gid>` names, for all the shares: a
+  program inside that is not user 0 writes only what it owns.
 - A directory has mode 755; a file 755 when it is executable, else 644. No other permission bit crosses, in
   either direction: a file only its owner reads outside is readable by every user inside.
 - Links are shown as links and resolved by the kernel inside, in its own tree. A hard link counts as one name.
@@ -77,6 +78,7 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | (handle) | the kernel, a file |
 | `initial-files` = `1` | then a handle: the files the kernel starts with |
 | `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory |
+| `owner` | `<uid>:<gid>`: whom the files of every share belong to inside; `0:0` unless said |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
 
 The process ends when its machine has, after `machine/ended`, with the status above; a connection that

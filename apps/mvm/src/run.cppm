@@ -53,7 +53,7 @@ int run(const Run& asked) {
     for (const auto& share : asked.shares) {
         const auto directory = open_directory(share.path);
         if (!directory) why.push_back(directory.error());
-        else if (contexts) shares.push_back(shared_directory(share, *directory, contexts->runner()));
+        else if (contexts) shares.push_back(shared_directory(share, asked.owner, *directory, contexts->runner()));
     }
     if (!why.empty()) return refused(why);
 
