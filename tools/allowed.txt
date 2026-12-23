@@ -18,5 +18,5 @@ in apps/mvm
 import openbus
 import luban.xfs.serve
 depend openbus.openbus
-depend openhal.openhal-virtio
+depend openhal.virtio
 depend luban.xfs-serve
