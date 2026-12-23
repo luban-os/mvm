@@ -8,3 +8,24 @@ MVM-REFUSED-BEFORE-START
 # how a kernel expects to be started is read from its image, for Linux and for kernels that are not; an
 # image that claims a way it cannot be started by is refused with what is missing
 MVM-BOOT-CONVENTIONS
+
+# a Linux is entered at its 64-bit entry with the boot parameters, the memory map, the command line, its
+# initial files and ACPI tables that name the machine's processors, devices and power controls (openhal 8)
+MVM-BOOT-LINUX
+
+# a multiboot kernel is entered in 32-bit mode with the multiboot information (openhal 8.2)
+MVM-BOOT-MULTIBOOT
+
+# a device's registers are answered across the connection to the processors' provider; the guest's
+# notification arrives as an event and the device's interrupt is one; the interrupt's two registers are
+# answered without asking
+MVM-DEVICES
+
+# what a kernel writes to the serial port is given to the caller
+MVM-SERIAL
+
+# how a machine ended is told: powered off, reset, crashed, stopped or a fault, and why
+MVM-ENDINGS
+
+# a machine is paused, resumed and turned off from any thread, and waits for what its caller watches
+MVM-CONTROL

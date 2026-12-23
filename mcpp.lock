@@ -9,6 +9,12 @@ version = 2
 identity = "x86_64-openkal"
 provider = "openkal"
 
+[package."openlifa.openhal"]
+version = "83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
+source  = "git+https://github.com/openlifa/openhal.git#rev=83e6ddca8dc0d675ba53a84b231579b5e9b13a7c"
+hash    = "fnv1a:d4ab116615ddb078"
+targets = ["x86_64-linux-gnu", "x86_64-openkal"]
+
 [package."compat.mimalloc"]
 namespace = "compat"
 version = "3.6.1"
@@ -25,18 +31,18 @@ hash    = "fnv1a:461b003c922d9a38"
 origin  = "platform"
 targets = ["x86_64-openkal"]
 
-[package."openkal"]
+[package."mcpplibs.openkal"]
 namespace = "mcpplibs"
 version = "0.27.1"
 source  = "index+mcpplibs@0.27.1"
-hash    = "fnv1a:57587d076d390985"
+hash    = "fnv1a:ba89417e62e2e9d5"
 targets = ["x86_64-openkal"]
 
-[package."openkal+bf2b373861055"]
+[package."mcpplibs.openkal+bf2b373861055"]
 namespace = "mcpplibs"
 version = "0.27.3"
 source  = "index+mcpplibs@0.27.3"
-hash    = "fnv1a:57587b076d39061f"
+hash    = "fnv1a:ba893f7e62e2e66f"
 targets = ["x86_64-openkal"]
 programs = ["build:mcpplibs.openkal-platform@0.33.6"]
 
@@ -53,8 +59,7 @@ namespace = "mcpplibs"
 version = "0.28.6"
 source  = "index+mcpplibs@0.28.6"
 hash    = "fnv1a:93cb7533502f3e58"
-origin  = "platform"
-targets = ["x86_64-openkal"]
+targets = ["x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openkal-llvm-runtime"]
 namespace = "mcpplibs"
