@@ -131,7 +131,7 @@ Bytes dsdt_body(std::span<const Slot> slots) {
     for (std::size_t i = 0; i < slots.size(); ++i) {
         Bytes resources;
         resources.number(0x86, 1).number(9, 2).number(1, 1).number(slots[i].base, 4).number(slots[i].window, 4);    // memory
-        resources.number(0x89, 1).number(6, 2).number(0x03, 1).number(1, 1).number(slots[i].line, 4);              // edge interrupt
+        resources.number(0x89, 1).number(6, 2).number(0x0b, 1).number(1, 1).number(slots[i].line, 4);              // edge interrupt, shared
         resources.number(0x79, 1).number(0, 1);
         Bytes buffer;
         buffer.number(0x0a, 1).number(resources.out.size(), 1).add(resources);

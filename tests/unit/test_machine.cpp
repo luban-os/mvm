@@ -313,6 +313,25 @@ UTest Machine__ItIsMadeAsAskedAndRuns{"Machine.ItIsMadeAsAskedAndRuns", tag{"mac
     }
 }};
 
+// A machine may have more devices than the interrupt controller has lines for them: they share.
+UTest Machine__DevicesShareLinesBeyondTheirNumber{"Machine.DevicesShareLinesBeyondTheirNumber", tag{"machine"}, clause{"MVM-DEVICES"}, [] {
+    for (const auto count : {24uz, 65uz}) {
+        Provider provider;
+        std::deque<Echo> echoes;
+        Case c {.asked = spec(std::vector<std::string>(count, "echo")), .devices = {}, .guest = [](Provider& g) { g.end(cpu::End::stopped, "seen"); }, .before = {}};
+        for (std::size_t i = 0; i < count; ++i) c.devices.push_back(&echoes.emplace_back());
+        const auto ran = run(provider, c, false);
+        if (count > 64) {
+            expect(how(ran).contains("65 devices are asked for, and at most 64 can be had")) << how(ran);
+            continue;
+        }
+        expect(eq(how(ran), said(cpu::End::stopped, "seen")));
+        std::vector<std::uint32_t> lines;
+        for (std::size_t i = 0; i < count; ++i) lines.push_back(5 + i % 19);
+        expect(provider.lines == lines);
+    }
+}};
+
 UTest Machine__ADeviceAnswersAcrossTheConnection{"Machine.ADeviceAnswersAcrossTheConnection", tag{"machine"}, clause{"MVM-DEVICES"}, [] {
     auto contexts = Contexts::start(2);
     expect(fatal(contexts.has_value()));

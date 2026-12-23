@@ -24,8 +24,8 @@ uses no processor time.
 
 A device's registers are answered across the connection; a write to its notify register becomes an event,
 its interrupt is an event, and its two interrupt registers are answered by the provider from the memory
-the two processes share. Devices are placed from `0xd0000000`, one page each, on interrupt lines 5 to 23:
-at most 19.
+the two processes share. Devices are placed from `0xd0000000`, one page each, on interrupt lines 5 to 23,
+which they share where there are more than 19 of them: at most 64.
 
 A shared directory is a device too: the caller places one `virtio::Share` for each of `MachineSpec::shares`,
 in their order, before the other devices. It hands its requests to whoever answers them and is told of each

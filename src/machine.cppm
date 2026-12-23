@@ -90,7 +90,10 @@ namespace cpu = openhal::cpu;
 
 constexpr std::uint64_t kPatience = 10'000'000'000ull;    // a provider that says nothing this long while a machine is made
 constexpr std::uint64_t kDeviceBase = 0xd0000000, kDeviceRoom = 0x1000;
-constexpr std::uint32_t kFirstLine = 5, kLines = 24;    // the interrupt controller's pins
+// The interrupt controller's pins a device may have. Devices beyond their number share them: each is edge
+// triggered and said to be shared, and a driver asks every device of a line.
+constexpr std::uint32_t kFirstLine = 5, kLines = 24;
+constexpr std::size_t kMostDevices = 64;
 
 // ── waiting for many sources ────────────────────────────────────────
 
@@ -532,7 +535,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
     for (std::size_t i = 0; i < spec.shares.size(); ++i) choose("share");
     for (const auto& name : spec.devices)
         if (!choose(name) && std::ranges::contains(here.devices, name)) why.push_back(std::format("there are not as many `{}` devices as are asked for", name));
-    if (chosen.size() > kLines - kFirstLine) why.push_back(std::format("{} devices are asked for, and {} have interrupts", chosen.size(), kLines - kFirstLine));
+    if (chosen.size() > kMostDevices) why.push_back(std::format("{} devices are asked for, and at most {} can be had", chosen.size(), kMostDevices));
     for (const auto i : chosen)
         if (offered[i].second.window > kDeviceRoom) why.push_back(std::format("the registers of `{}` do not fit a device's place", offered[i].second.name));
     if (!why.empty()) return std::unexpected(std::move(why));
@@ -555,7 +558,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
 
     std::vector<Slot> slots;
     for (std::size_t i = 0; i < chosen.size(); ++i)
-        slots.push_back({kDeviceBase + i * kDeviceRoom, offered[chosen[i]].second.window, kFirstLine + static_cast<std::uint32_t>(i)});
+        slots.push_back({kDeviceBase + i * kDeviceRoom, offered[chosen[i]].second.window, kFirstLine + static_cast<std::uint32_t>(i % (kLines - kFirstLine))});
     const auto start = load(spec, images, slots, memory);
     if (!start) {
         kal_close(carried);
