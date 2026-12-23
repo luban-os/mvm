@@ -14,9 +14,9 @@ identity = "x86_64-openkal"
 provider = "openkal"
 
 [package."luban.xfs-serve"]
-version = "c6046c79164c19c6ab9acdc0993805cf15f620e7"
-source  = "git+https://github.com/luban-os/xfs.git#rev=c6046c79164c19c6ab9acdc0993805cf15f620e7"
-hash    = "fnv1a:700ee546bc6bf61f"
+version = "eedff02d166d496f2d4ba2385dfe5d5fbf0782fc"
+source  = "git+https://github.com/luban-os/xfs.git#rev=eedff02d166d496f2d4ba2385dfe5d5fbf0782fc"
+hash    = "fnv1a:19de26b0c591eb55"
 targets = ["x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openbus.openbus"]
