@@ -1,0 +1,14 @@
+# How the tests are run and judged (mcpplibs.mtest): the C++ program `mcpp test` builds (tests/unit)
+# and the requirements its cases meet. CI runs the set `full`, every case.
+
+[project]
+store = ".mtest"
+jobs  = 0
+
+[host]
+kind = "mcpp"
+
+[ledger.requirements]
+file     = "tests/ledgers/requirements.txt"
+evidence = "clauses"
+hosts    = ["linux"]

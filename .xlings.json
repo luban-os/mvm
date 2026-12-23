@@ -1,0 +1,10 @@
+{
+  "$schema-comment": "The build tools: `xlings install` in this directory installs them.",
+  "projectScope": false,
+  "mirror": "GLOBAL",
+  "workspace": {
+    "mcpp": "2026.12.22.1",
+    "mtest": "0.11.6",
+    "okrun": "0.8.5"
+  }
+}

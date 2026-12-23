@@ -1,0 +1,75 @@
+name: CI
+
+# One image for each processor, built once on Linux; the same bytes run on every system (AGENTS.md).
+# The job `native` builds for Linux itself and judges the requirements of tests/ledgers.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XLINGS_NON_INTERACTIVE: '1'
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I tools/lint.py --self-test
+
+  native:
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/ci/tools.sh mcpp mtest
+      - run: mcpp build --workspace
+      - name: Test
+        run: mtest run --set full --group "$GITHUB_RUN_ID" --report-json target/mtest/report.json --md target/mtest/report.md
+      - name: Gate (failures and requirements)
+        run: mtest gate --set full --group "$GITHUB_RUN_ID"
+      - name: Report
+        if: always()
+        run: if [ -f target/mtest/report.md ]; then cat target/mtest/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+  images:
+    name: images (built once)
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/ci/tools.sh mcpp
+      - run: bash tools/ci/images.sh out
+      - uses: actions/upload-artifact@v4
+        with: { name: images, path: out/, retention-days: 7 }
+
+  run:
+    name: run (${{ matrix.host }})
+    needs: images
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux-x86_64,   os: ubuntu-24.04,     arch: x86_64 }
+          - { host: linux-aarch64,  os: ubuntu-24.04-arm, arch: aarch64 }
+          - { host: macos-aarch64,  os: macos-15,         arch: aarch64 }
+          - { host: windows-x86_64, os: windows-2025,     arch: x86_64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: images, path: out }
+      - run: bash tools/ci/tools.sh okrun
+      - run: bash tools/ci/run.sh out/${{ matrix.arch }}
