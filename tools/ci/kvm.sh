@@ -7,10 +7,10 @@ set -euo pipefail
 work="$(mktemp -d)"
 kernel=6.12.112-r3 openarch=0.9.0
 
-rev=$(sed -n 's/^openhal\.openhal-virtio *=.*rev *= *"\([0-9a-f]*\)".*/\1/p' apps/mvm/mcpp.toml)
+rev=$(sed -n 's/^openhal\.virtio *=.*rev *= *"\([0-9a-f]*\)".*/\1/p' apps/mvm/mcpp.toml)
 git clone -q https://github.com/luban-os/ohal.git "$work/ohal"
 git -C "$work/ohal" checkout -q "$rev"
-(cd "$work/ohal" && mcpp build -p openhal-cpu-kvm)
+(cd "$work/ohal" && mcpp build -p cpu-kvm)
 
 xlings install -y "linux-kernel-virt@$kernel"
 
