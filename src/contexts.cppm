@@ -1,5 +1,6 @@
-// luban.mvm.contexts: a few contexts of the machine's own that do what must not hold its loop back: a shared directory's requests are answered on them (openhal 0.6 §9.14), so that a slow one
-// delays neither the other devices nor a pause or a stop.
+// luban.mvm.contexts: a few contexts of the machine's own that do what must not hold its loop back: a
+// shared directory's requests are answered on them (openhal 0.6 §9.14), so that a slow one delays neither
+// the other devices nor a pause or a stop.
 export module luban.mvm.contexts;
 
 import std;

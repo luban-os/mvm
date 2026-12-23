@@ -25,5 +25,11 @@ its interrupt is an event, and its two interrupt registers are answered by the p
 the two processes share. Devices are placed from `0xd0000000`, one page each, on interrupt lines 5 to 23:
 at most 19.
 
+A shared directory is a device too: the caller places one `virtio::Share` for each of `MachineSpec::shares`,
+in their order, before the other devices. It hands its requests to whoever answers them and is told of each
+completion from any context; `Contexts` are a few contexts of the machine's own for that, so that what takes
+long does not run on the loop. The program's parts (`apps/mvm/src/parts.cppm`) join a `Share`, a directory
+and xfs's service so. A machine that goes detaches its devices: a completion that comes later writes nothing.
+
 A provider can be pretended in a test: a thread at the other end of a connection that says what a provider
 says (`tests/unit/test_machine.cpp`).

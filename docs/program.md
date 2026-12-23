@@ -7,7 +7,7 @@ One process holds one machine. Its processors are a provider's, in a process of 
 
 ```text
 mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]
-        [--share <directory>:<tag>[:ro]] [--provider <program>]
+        [--share <name>=<directory>[:ro|:steady]] [--provider <program>]
 ```
 
 - The kernel is a Linux for x86_64 with a 64-bit entry, or an image with a multiboot header that says where
@@ -17,7 +17,26 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
 - The console is the program's input and output: a Linux's virtio console, and the serial port for what a
   kernel writes before it has drivers. A multiboot kernel reads the serial port. On a terminal the keys go
   to the kernel as they are and `Ctrl-]` turns the machine off.
-- The kernel has a console and a random source. `--share` is refused: no file service yet.
+- The kernel has a console, a random source and a virtio-fs device for each `--share`.
+
+## Shared directories
+
+`--share <name>=<directory>` gives the kernel the directory under a name of at most 36 bytes; a Linux mounts
+it with `mount -t virtiofs <name> <where>`, or takes it as its root with
+`root=<name> rootfstype=virtiofs`. The requests are answered by xfs's file service in `mvm`'s process, on
+contexts that do not run the machine's loop: a slow one holds back neither the other devices nor `pause`,
+`power-off` or `Ctrl-]`.
+
+| Mode | The kernel | Another process changes the directory |
+|---|---|---|
+| (none) | reads and writes | seen inside |
+| `:ro` | reads; a write is refused | seen inside |
+| `:steady` | reads; keeps every answer | it does not: nothing changes it while the machine runs |
+
+- Every file belongs to user and group 0.
+- A directory has mode 755; a file 755 when it is executable, else 644. No other permission bit crosses, in
+  either direction: a file only its owner reads outside is readable by every user inside.
+- Links are shown as links and resolved by the kernel inside, in its own tree. A hard link counts as one name.
 
 | Status | The machine |
 |---|---|
@@ -54,10 +73,10 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `processors`, `memory` | numbers; 1 and 512M unless said; the memory in bytes |
 | `command-line` | |
 | `boot` | `linux-x86_64` or `multiboot`; read from the image unless said |
-| `share` (repeated) | a tag; refused until there is a file service |
 | `device` (repeated) | `console`, `random`, `control`; all three unless said |
 | (handle) | the kernel, a file |
 | `initial-files` = `1` | then a handle: the files the kernel starts with |
+| `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
 
 The process ends when its machine has, after `machine/ended`, with the status above; a connection that

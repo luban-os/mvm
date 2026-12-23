@@ -110,8 +110,8 @@ struct Ran {
     double                   marker_ms { 0 }, ms { 0 };
 };
 
-// `turn_off`: the machine is turned off once `marker` is said, for a kernel that does not end it.
-Ran run(const MachineSpec& spec, const Images& images, std::string_view marker, bool turn_off = false) {
+// The machine runs until its kernel ends it; `marker` is what is timed.
+Ran run(const MachineSpec& spec, const Images& images, std::string_view marker) {
     Ran ran;
     kal_conn mine{}, theirs{};
     expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
@@ -133,7 +133,6 @@ Ran run(const MachineSpec& spec, const Images& images, std::string_view marker, 
         if (ran.marker_ms == 0 && ran.serial.contains(marker)) {
             ran.marker_ms = now();
             ran.at_marker = running->usage();
-            if (turn_off) running->power_off();
         }
     }});
     if (!machine) {
@@ -178,9 +177,9 @@ UTest Kvm__ALinuxStartsItsFirstProgramAndPowersOff{"Kvm.ALinuxStartsItsFirstProg
 
 UTest Kvm__OpenarchsSampleKernelRuns{"Kvm.OpenarchsSampleKernelRuns", tag{"kvm"}, clause{"MVM-KVM-MULTIBOOT"}, kvm, provider, a_sample, [] {
     const auto kernel = file(std::getenv("MVM_E2E_OPENARCH"));
-    // It powers off the way QEMU's machines do, which this one does not; so it is turned off.
-    const auto ran = run({.memory_bytes = 128ull << 20, .kernel = {.boot = Boot::multiboot}}, {kernel, {}}, "switch ok\n", true);
-    expect(eq(how(ran), std::string("stopped: asked to stop"))) << last_lines(ran.serial);
+    // It reads no ACPI: it writes the word of QEMU's machines to the port beside the register's (openhal §8.8).
+    const auto ran = run({.memory_bytes = 128ull << 20, .kernel = {.boot = Boot::multiboot}}, {kernel, {}}, "switch ok\n");
+    expect(eq(how(ran), std::string("powered off: the kernel powered the machine off"))) << last_lines(ran.serial);
     expect(ran.serial.contains("switch ok\n")) << last_lines(ran.serial);
     std::println("switch ok after {:.0f} ms", ran.marker_ms);
 }};

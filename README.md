@@ -7,9 +7,8 @@ A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. 
 [openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal): one
 image runs everywhere, and only the provider of the processors differs.
 
-> **Status: in development.** A Linux and a multiboot kernel start on x86_64 with KVM, with a console and a
-> random source. Shared directories wait for a file service. There is no processors' provider yet for macOS
-> or Windows.
+> **Status: in development.** A Linux and a multiboot kernel start on x86_64 with KVM, with a console, a
+> random source and shared directories. There is no processors' provider yet for macOS or Windows.
 
 | Form | For |
 |---|---|
@@ -17,8 +16,10 @@ image runs everywhere, and only the provider of the processors differs.
 | `luban.mvm` | the library: a [machine in your own process](docs/library.md), for tests and tools |
 
 ```bash
-mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G
+mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --share work=$PWD
 ```
+
+Inside, `mount -t virtiofs work /mnt` shows the shared directory.
 
 The processors come from a provider, a small program built for its system:
 [ohal](https://github.com/luban-os/ohal)'s `openhal-cpu-kvm`, beside `mvm`, on `PATH`, or `--provider`.
