@@ -7,4 +7,5 @@ export module luban.mvm;
 export import luban.mvm.spec;
 export import luban.mvm.boot;
 export import luban.mvm.contexts;
+export import luban.mvm.files;
 export import luban.mvm.machine;

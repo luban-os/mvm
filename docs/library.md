@@ -6,6 +6,8 @@ nor a file service: they are handed to it.
 - `MachineSpec` says what is asked for: processors, memory, the kernel and how it is started, shared
   directories, devices by name. `refusals` says every reason it cannot be given.
 - `recognize` reads from an image how its kernel is started: `linux-x86_64` or `multiboot`.
+- `initial_archive` makes the files a kernel starts with from names and bytes: a cpio archive (newc), which a
+  Linux takes as its first root.
 - `load` places a kernel in a memory with what it is told about the machine: a Linux's boot parameters,
   memory map, command line, initial files and ACPI tables, or the multiboot information.
 - `Machine::start(spec, images, parts)` makes and runs one: `parts` is a connection to a processors'

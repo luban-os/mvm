@@ -5,6 +5,10 @@
 # first of them (openhal 9.4)
 MVM-REFUSED-BEFORE-START
 
+# the files a kernel starts with are made from names and bytes into the archive it unpacks them from, the
+# directories above them with them; names that cannot be files of one are refused
+MVM-INITIAL-FILES
+
 # how a kernel expects to be started is read from its image, for Linux and for kernels that are not; an
 # image that claims a way it cannot be started by is refused with what is missing
 MVM-BOOT-CONVENTIONS
