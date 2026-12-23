@@ -31,7 +31,7 @@ PERSON = re.compile(
     r"|[A-Za-z0-9._%+-]+@(?:gmail|qq|163|126|outlook|hotmail|yahoo|foxmail|icloud)\.com"
 )
 # What a dependency says of itself; a table with none of these is a namespace.
-SAYS = {"version", "git", "path", "rev", "branch", "tag", "features", "default-features"}
+SAYS = {"version", "git", "path", "rev", "branch", "tag", "features", "default-features", "workspace"}
 
 
 def files(root):
@@ -62,6 +62,7 @@ def dependencies(table, prefix=""):
 def dependency_tables(manifest):
     for name in ("dependencies", "dev-dependencies", "build-dependencies"):
         yield manifest.get(name, {})
+    yield manifest.get("workspace", {}).get("dependencies", {})
     for target in manifest.get("target", {}).values():
         yield from dependency_tables(target)
     yield from manifest.get("feature-deps", {}).values()
@@ -148,6 +149,7 @@ def self_test(root):
                 shutil.copy(f, to)
             subprocess.run(["git", "init", "-q", d], check=True)
             (copy / "broken").mkdir()
+            (copy / "src").mkdir(exist_ok=True)
             damage(copy)
             told = [line for line in check(copy) if line.startswith(rule.strip() + ": ") and "broken" in line]
             if len(told) != 1:

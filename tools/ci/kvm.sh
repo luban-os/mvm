@@ -18,11 +18,7 @@ git clone -q --depth 1 --branch "$openarch" https://github.com/openlifa/openarch
 (cd "$work/openarch/examples/switch" && mcpp build --target x86_64-none-elf)
 
 # The program itself, not the entry on PATH that starts it: it is the whole of a machine's initial files.
-if [ -n "${UNRELEASED:-}" ]; then
-  okrun="$PWD/.cache/okrun"
-else
-  okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)"
-fi
+okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)"
 
 mcpp test --no-run -p apps/mvm --target x86_64-openkal
 
