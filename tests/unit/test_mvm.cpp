@@ -34,6 +34,14 @@ Image multiboot_image(std::size_t at = 0x40, std::uint32_t flags = 0x10000, std:
     return image;
 }
 
+// The part of an arm64 `Image` that says how it is started, and how much memory it takes.
+Image arm64_image(std::uint64_t takes = 0x20000) {
+    Image image(0x1000);
+    put(image, 16, takes);
+    put(image, 56, std::uint32_t{0x644d5241});
+    return image;
+}
+
 std::string refused(const Image& image) { return recognize(image).error_or("started"); }
 
 MachineSpec asked() {
@@ -50,12 +58,14 @@ Abilities here() {
 UTest Mvm__AnImageSaysHowItIsStarted{"Mvm.AnImageSaysHowItIsStarted", tag{"mvm"}, clause{"MVM-BOOT-CONVENTIONS"}, [] {
     expect(recognize(linux_image()) == Boot::linux_x86_64);
     for (const std::size_t at : {0x0, 0x4, 0x40, 0xfe0}) expect(recognize(multiboot_image(at, 0x10003)) == Boot::multiboot) << at;
-    expect(eq(name_of(Boot::linux_x86_64), "linux-x86_64"));
+    expect(recognize(arm64_image()) == Boot::linux_arm64);
+    expect(eq(name_of(Boot::linux_x86_64), "linux-x86_64") && eq(name_of(Boot::linux_arm64), "linux-arm64"));
+    expect(of_linux(Boot::linux_x86_64) && of_linux(Boot::linux_arm64) && !of_linux(Boot::multiboot));
     expect(eq(name_of(Boot::multiboot), "multiboot"));
 }};
 
 UTest Mvm__AnImageThatCannotBeStartedSaysWhatIsMissing{"Mvm.AnImageThatCannotBeStartedSaysWhatIsMissing", tag{"mvm"}, clause{"MVM-BOOT-CONVENTIONS"}, [] {
-    const std::string neither {"it is neither a Linux for x86_64 nor an image with a multiboot header"};
+    const std::string neither {"it is neither a Linux for x86_64 or arm64 nor an image with a multiboot header"};
     expect(eq(refused({}), neither));
     expect(eq(refused(Image(0x1000)), neither));
     expect(eq(refused(multiboot_image(0x42)), neither));                         // not on a multiple of 4
@@ -68,6 +78,11 @@ UTest Mvm__AnImageThatCannotBeStartedSaysWhatIsMissing{"Mvm.AnImageThatCannotBeS
     auto cut = linux_image();
     cut.resize(0x210);
     expect(eq(refused(cut), "it is a Linux without a 64-bit entry"));
+
+    expect(eq(refused(arm64_image(0)), "it is a Linux for arm64 that does not say how much memory it takes"));
+    auto packed = Image(0x1000);
+    put(packed, 0, std::uint16_t{0x8b1f});
+    expect(eq(refused(packed), "it is compressed: a kernel is given as what is in it"));
 
     expect(eq(refused(multiboot_image(0x40, 0x3)), "its multiboot header does not say where it is loaded"));
     auto short_header = multiboot_image(0x40);
@@ -87,7 +102,7 @@ UTest Mvm__AnyBytesGetAnAnswer{"Mvm.AnyBytesGetAnAnswer", tag{"mvm"}, clause{"MV
     std::mt19937 random {20261223};
     int started = 0;
     for (int round = 0; round < 20'000; ++round) {
-        auto image = round % 2 ? linux_image() : multiboot_image(4 * (random() % 0x3f0));
+        auto image = round % 3 == 0 ? linux_image() : round % 3 == 1 ? arm64_image() : multiboot_image(4 * (random() % 0x3f0));
         for (auto n = random() % 6; n > 0; --n) image[random() % 0x400] = static_cast<std::byte>(random() & 0xff);
         image.resize(random() % (image.size() + 1));
         const auto boot = recognize(image);

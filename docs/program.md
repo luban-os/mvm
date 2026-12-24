@@ -10,8 +10,8 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
         [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
 ```
 
-- The kernel is a Linux for x86_64 with a 64-bit entry, or an image with a multiboot header that says where
-  it is loaded.
+- The kernel is a Linux (`vmlinuz` for x86_64, `Image` for arm64), or an image with a multiboot header that
+  says where it is loaded. It is one for the processor that is there.
 - One processor and 512M unless said; a size takes `K`, `M` or `G`.
 - Without `--append`, a Linux is given `console=hvc0 reboot=k panic=-1`.
 - The console is the program's input and output: a Linux's virtio console, and the serial port for what a
@@ -49,8 +49,8 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 | 5 | was turned off from outside |
 | 6 | failed: the processors or their provider |
 
-The provider is `--provider`, else the one `MVM_PROVIDER` names, else `openhal-cpu-kvm` beside `mvm` or on
-`PATH`. It ends with `mvm`.
+The provider is `--provider`, else the one `MVM_PROVIDER` names, else this system's beside `mvm` or on `PATH`:
+`openhal-cpu-kvm` on Linux, `openhal-cpu-hvf` on macOS, `openhal-cpu-whp` on Windows. It ends with `mvm`.
 
 ## A Linux with nothing but a loader
 
@@ -95,7 +95,7 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 |---|---|
 | `processors`, `memory` | numbers; 1 and 512M unless said; the memory in bytes |
 | `command-line` | |
-| `boot` | `linux-x86_64` or `multiboot`; read from the image unless said |
+| `boot` | `linux-x86_64`, `linux-arm64` or `multiboot`; read from the image unless said |
 | `device` (repeated) | `console`, `random`, `control`; all three unless said |
 | (handle) | the kernel, a file |
 | `initial-files` = `1` | then a handle: the files the kernel starts with |

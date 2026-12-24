@@ -59,7 +59,7 @@ int run(const Run& asked) {
 
     MachineSpec spec {.processors = asked.processors, .memory_bytes = asked.memory_bytes, .devices = {"console", "random"}};
     spec.kernel.boot = recognize(*kernel).value_or(Boot::linux_x86_64);
-    const bool linux_kernel = spec.kernel.boot == Boot::linux_x86_64;
+    const bool linux_kernel = of_linux(spec.kernel.boot);
     spec.kernel.command_line = asked.command_line.value_or(linux_kernel ? "console=hvc0 reboot=k panic=-1" : "");
     spec.kernel.initial_files = !initial_files.empty();
     for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write, .steady = share.steady});

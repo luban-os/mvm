@@ -11,9 +11,11 @@ export namespace luban::mvm {
 // and where the kernel finds out about the machine.
 enum class Boot : std::uint8_t {
     linux_x86_64,    // Linux's 64-bit entry; the boot parameters say the memory, the command line and the tables
-    multiboot        // the first multiboot header, with the addresses in it; entered in 32-bit mode
+    multiboot,       // the first multiboot header, with the addresses in it; entered in 32-bit mode
+    linux_arm64      // Linux's image for arm64, entered at its first byte; a device tree says the rest
 };
 std::string_view name_of(Boot boot);
+constexpr bool of_linux(Boot boot) { return boot != Boot::multiboot; }    // whether what is started so is a Linux
 
 // How the kernel in an image expects to be started, by the image itself. The error says what is missing
 // for the machine to start it.
@@ -23,6 +25,12 @@ struct Kernel {
     Boot        boot { Boot::linux_x86_64 };
     std::string command_line;
     bool        initial_files { false };    // whether it is given files to start with (Linux's initramfs)
+};
+
+// What a kernel is started from.
+struct Images {
+    std::span<const std::byte> kernel;
+    std::span<const std::byte> initial_files;    // may be empty
 };
 
 // A directory the machine shares with its kernel. What is in it is answered by whoever asked for the
@@ -78,10 +86,16 @@ constexpr std::uint32_t kLinuxMagic    = 0x53726448;    // "HdrS"
 constexpr std::uint16_t kEntry64       = 1;             // xloadflags' XLF_KERNEL_64
 constexpr std::uint16_t kFirstEntry64  = 0x020c;        // the protocol that has xloadflags
 
+// Linux on arm64 (its Documentation/arch/arm64/booting.rst): a header of 64 bytes. Since Linux 3.17 it says how
+// much memory the kernel takes.
+constexpr std::uint32_t kArm64Magic = 0x644d5241;    // "ARM\x64", at 56
+
 // Multiboot 1: a header in the first 8 KiB, on a multiple of 4.
 constexpr std::uint32_t kMultibootMagic     = 0x1badb002;
 constexpr std::uint32_t kMultibootAddresses = 1u << 16;
 constexpr std::size_t   kMultibootSearch    = 8192;
+
+constexpr std::uint16_t kGzip = 0x8b1f;    // as an arm64 kernel is often given
 
 std::optional<std::string> wrong_linux(std::span<const std::byte> image) {
     if (read<std::uint16_t>(image, 0x206).value_or(0) < kFirstEntry64
@@ -116,6 +130,7 @@ std::string_view name_of(Boot boot) {
     switch (boot) {
         case Boot::linux_x86_64: return "linux-x86_64";
         case Boot::multiboot:    return "multiboot";
+        case Boot::linux_arm64:  return "linux-arm64";
     }
     return "unknown";
 }
@@ -125,6 +140,10 @@ std::expected<Boot, std::string> recognize(std::span<const std::byte> image) {
         if (auto wrong = wrong_linux(image)) return std::unexpected(*wrong);
         return Boot::linux_x86_64;
     }
+    if (read<std::uint32_t>(image, 56) == kArm64Magic) {
+        if (*read<std::uint64_t>(image, 16) == 0) return std::unexpected("it is a Linux for arm64 that does not say how much memory it takes");
+        return Boot::linux_arm64;
+    }
     for (std::size_t at = 0; at + 12 <= std::min(image.size(), kMultibootSearch); at += 4) {
         const auto magic = *read<std::uint32_t>(image, at);
         if (magic != kMultibootMagic || magic + *read<std::uint32_t>(image, at + 4) + *read<std::uint32_t>(image, at + 8) != 0)
@@ -132,7 +151,8 @@ std::expected<Boot, std::string> recognize(std::span<const std::byte> image) {
         if (auto wrong = wrong_multiboot(image, at)) return std::unexpected(*wrong);
         return Boot::multiboot;
     }
-    return std::unexpected("it is neither a Linux for x86_64 nor an image with a multiboot header");
+    if (read<std::uint16_t>(image, 0) == kGzip) return std::unexpected("it is compressed: a kernel is given as what is in it");
+    return std::unexpected("it is neither a Linux for x86_64 or arm64 nor an image with a multiboot header");
 }
 
 std::vector<std::string> refusals(const MachineSpec& spec, const Abilities& here) {
@@ -148,7 +168,7 @@ std::vector<std::string> refusals(const MachineSpec& spec, const Abilities& here
     else if (spec.memory_bytes % openhal::cpu::kMemoryUnit) say("a machine's memory is a multiple of {} bytes", openhal::cpu::kMemoryUnit);
     else if (spec.memory_bytes > here.memory_bytes) say("{} bytes of memory are asked for, and {} can be given", spec.memory_bytes, here.memory_bytes);
     if (!has(here.boots, spec.kernel.boot)) say("a kernel started the way of {} cannot be started here", name_of(spec.kernel.boot));
-    if (spec.kernel.boot == Boot::multiboot && spec.kernel.initial_files) say("a kernel started the way of multiboot cannot be given files to start with here");
+    if (!of_linux(spec.kernel.boot) && spec.kernel.initial_files) say("a kernel started the way of multiboot cannot be given files to start with here");
 
     if (spec.shares.size() > here.shares) say("{} directories are shared, and {} can be", spec.shares.size(), here.shares);
     std::set<std::string_view> tags;

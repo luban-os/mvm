@@ -17,6 +17,11 @@ MVM-BOOT-CONVENTIONS
 # initial files and ACPI tables that name the machine's processors, devices and power controls (openhal 8)
 MVM-BOOT-LINUX
 
+# a Linux for arm64 is entered at its image's first byte in EL1 with a device tree that says its command line and
+# initial files, the memory, the processors and how they are started, the interrupt controller, the timer, the
+# devices and the machine's own registers (openhal 8)
+MVM-BOOT-LINUX-ARM64
+
 # a multiboot kernel is entered in 32-bit mode with the multiboot information (openhal 8.2)
 MVM-BOOT-MULTIBOOT
 
@@ -27,6 +32,10 @@ MVM-DEVICES
 
 # what a kernel writes to the serial port is given to the caller, and it reads what the caller gives
 MVM-SERIAL
+
+# a kernel reads the date in UTC from the machine's clock: a PC's on x86_64, a PL031 on arm64; it is told of either
+# where its machine is described
+MVM-CLOCK
 
 # how a machine ended is told: powered off, reset, crashed, stopped or a fault, and why
 MVM-ENDINGS

@@ -261,9 +261,8 @@ struct Case {
     std::function<void(Machine&)>            before;    // with the machine running, before it is waited for
 };
 
-Ran run(Provider& provider, const Case& c, bool by_threads) {
+Ran run(Provider& provider, const Case& c, bool by_threads, const std::vector<std::byte>& image = kernel()) {
     Ran ran;
-    const auto image = kernel();
     provider.start(c.guest);
     {
         auto machine = Machine::start(c.asked, {image, {}},
@@ -307,7 +306,7 @@ UTest Machine__ItIsMadeAsAskedAndRuns{"Machine.ItIsMadeAsAskedAndRuns", tag{"mac
         expect(eq(provider.created->start.instruction, 0x100020u));
         expect(provider.entry.size() == 16u && provider.entry[0] == std::byte{0xf4}) << "the memory the provider maps holds the kernel";
         expect(provider.notified_at == std::vector<std::uint64_t>{kDevice + 0x50, kDevice + 0x1050});
-        expect(provider.lines == std::vector<std::uint32_t>{5, 6});
+        expect(provider.lines == std::vector<std::uint32_t>{9, 10});
         expect(eq(provider.registers.size(), 4u));
         expect(eq(provider.runs, 1));
     }
@@ -327,7 +326,7 @@ UTest Machine__DevicesShareLinesBeyondTheirNumber{"Machine.DevicesShareLinesBeyo
         }
         expect(eq(how(ran), said(cpu::End::stopped, "seen")));
         std::vector<std::uint32_t> lines;
-        for (std::size_t i = 0; i < count; ++i) lines.push_back(5 + i % 19);
+        for (std::size_t i = 0; i < count; ++i) lines.push_back(9 + i % 15);
         expect(provider.lines == lines);
     }
 }};
@@ -413,6 +412,31 @@ UTest Machine__TheKernelEndsTheMachine{"Machine.TheKernelEndsTheMachine", tag{"m
             expect(seen == std::vector<std::uint64_t>{0, 1, 0, 0xff});
             expect(provider.stopped) << "the provider is told to stop";
         }
+}};
+
+// On arm64 there are no ports: the machine's own registers are in memory, and there only.
+UTest Machine__AnArm64MachineHasItsRegistersInMemory{"Machine.AnArm64MachineHasItsRegistersInMemory", tag{"machine"}, clause{"MVM-ENDINGS"}, [] {
+    std::vector<std::byte> arm64(4096, std::byte{0});    // Linux's header: how much memory it takes, and its mark
+    arm64[17] = std::byte{0x10};
+    for (std::size_t i = 0; i < 4; ++i) arm64[56 + i] = static_cast<std::byte>("ARMd"[i]);
+    for (const bool is_arm64 : {true, false}) {
+        Provider provider;
+        if (is_arm64) provider.hello.modes = {cpu::Mode::arm64_el1};
+        std::vector<std::uint64_t> seen;
+        Case c {.asked = spec(), .devices = {}, .guest = [&](Provider& g) {
+            seen = {g.read(kSerialPage + 5, 1), g.read(kPanicPage, 1), g.read(kClockPage + 0xfe0)};
+            g.write(kSerialPage, 'x', 1);
+            g.write(kPanicPage, 1, 1);
+            if (is_arm64) g.idle();
+            else g.end(cpu::End::power_off, "nothing was there");
+        }, .before = {}};
+        if (is_arm64) c.asked.kernel.boot = Boot::linux_arm64;
+        const auto ran = run(provider, c, false, is_arm64 ? arm64 : kernel());
+        expect(eq(how(ran), is_arm64 ? said(cpu::End::crashed, "the kernel panicked") : said(cpu::End::power_off, "nothing was there")));
+        expect(seen == (is_arm64 ? std::vector<std::uint64_t>{0x60, 1, 0x31} : std::vector<std::uint64_t>{0xff, 0xff, 0xffffffff}));
+        expect(eq(ran.serial, std::string(is_arm64 ? "x" : "")));
+        expect(provider.created && provider.created->start.mode == (is_arm64 ? cpu::Mode::arm64_el1 : cpu::Mode::x86_32_protected));
+    }
 }};
 
 UTest Machine__WhatTheProviderSaysEndsItToo{"Machine.WhatTheProviderSaysEndsItToo", tag{"machine"}, clause{"MVM-ENDINGS"}, [] {

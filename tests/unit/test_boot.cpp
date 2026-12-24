@@ -66,7 +66,7 @@ Loaded loaded(const MachineSpec& spec, const Image& kernel, const Image& files =
     return l;
 }
 
-const std::array<Slot, 2> kSlots {Slot{0xd0000000, 0x1000, 5}, Slot{0xd0001000, 0x1000, 6}};
+const std::array<Slot, 2> kSlots {slot_of(0, 0x1000), slot_of(1, 0x200)};
 
 }  // namespace
 
@@ -139,7 +139,8 @@ UTest Boot__ALinuxFindsItsDevicesInTheTables{"Boot.ALinuxFindsItsDevicesInTheTab
         for (int i = 0; i < 4; ++i) base[i] = static_cast<char>(slot.base >> (8 * i));
         expect(aml.contains(base));
     }
-    expect(aml.contains("QEMU0001") && aml.contains("_S5_"));
+    expect(aml.contains("QEMU0001") && aml.contains("_S5_") && aml.contains("PNP0B00"));
+    expect(eq(at(ram, facp + 109, 2) & 0x20, 0u) && eq(at(ram, facp + 108, 1), 0x32u)) << "there is a PC's clock, and where its century is";
 }};
 
 UTest Boot__WhatDoesNotFitBelowThreeGibibytesContinuesAtFour{"Boot.WhatDoesNotFitBelowThreeGibibytesContinuesAtFour",

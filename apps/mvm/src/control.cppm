@@ -309,8 +309,8 @@ private:
         spec.kernel.command_line = asked.value("command-line");
         spec.kernel.initial_files = files;
         spec.kernel.boot = recognize(kernel).value_or(Boot::linux_x86_64);
-        if (asked.value("boot") == name_of(Boot::multiboot)) spec.kernel.boot = Boot::multiboot;
-        else if (asked.value("boot") == name_of(Boot::linux_x86_64)) spec.kernel.boot = Boot::linux_x86_64;
+        for (const auto boot : {Boot::linux_x86_64, Boot::multiboot, Boot::linux_arm64})
+            if (asked.value("boot") == name_of(boot)) spec.kernel.boot = boot;
         shares_.clear();    // of a start that was refused
         if (!shared.empty() && !contexts_) {
             if (auto started = Contexts::start()) contexts_.emplace(std::move(*started));

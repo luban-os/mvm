@@ -5,17 +5,13 @@
 export module luban.mvm.machine;
 
 import std;
+import luban.mvm.board;
 import luban.mvm.boot;
 import luban.mvm.spec;
 import openhal.cpu;
 import openhal.device;
 
 export namespace luban::mvm {
-
-struct Ended {
-    openhal::cpu::End how { openhal::cpu::End::fault };
-    std::string       reason;
-};
 
 // What has crossed between the two processes since the machine started.
 struct Usage {
@@ -49,8 +45,7 @@ public:
     // from the loop.
     void watch(std::uintptr_t stream, std::function<bool(std::span<const std::byte>)> heard);
 
-    // What a kernel reads from the serial port, which it asks after (no interrupt says it is there). The
-    // same callers as `watch`'s; what is not read is kept up to 64 KiB, and what is beyond that is lost.
+    // What a kernel reads from the serial port (`Board::type`). The same callers as `watch`'s.
     void serial_input(std::span<const std::byte> typed);
 
     // From any thread; carried out by the loop of `wait`. `paused` is told when no processor runs, and
@@ -89,11 +84,6 @@ namespace {
 namespace cpu = openhal::cpu;
 
 constexpr std::uint64_t kPatience = 10'000'000'000ull;    // a provider that says nothing this long while a machine is made
-constexpr std::uint64_t kDeviceBase = 0xd0000000, kDeviceRoom = 0x1000;
-// The interrupt controller's pins a device may have. Devices beyond their number share them: each is edge
-// triggered and said to be shared, and a driver asks every device of a line.
-constexpr std::uint32_t kFirstLine = 5, kLines = 24;
-constexpr std::size_t kMostDevices = 64;
 
 // ── waiting for many sources ────────────────────────────────────────
 
@@ -258,37 +248,6 @@ private:
     bool                                 opened_ { false };
 };
 
-// ── the serial port ─────────────────────────────────────────────────
-
-// A 16550's transmit and receive registers (openhal §8.5), polled: it has always sent everything, and
-// says whether there is something to read.
-struct Serial {
-    bool                  divisor { false };    // the first two registers are the divisor's while set
-    std::deque<std::byte> typed;                // what the kernel has not read yet
-
-    std::optional<std::byte> write(std::uint16_t at, std::uint8_t value) {
-        if (at == 3) divisor = value & 0x80;
-        if (at == 0 && !divisor) return static_cast<std::byte>(value);
-        return std::nullopt;
-    }
-    std::uint8_t read(std::uint16_t at) {
-        switch (at) {
-            case 0: {
-                if (divisor || typed.empty()) return 0;
-                const auto first = std::to_integer<std::uint8_t>(typed.front());
-                typed.pop_front();
-                return first;
-            }
-            case 2: return 0x01;    // no interrupt pends
-            case 5: return typed.empty() ? 0x60 : 0x61;    // ready for the next byte; one has arrived
-            case 6: return 0xb0;    // the other end is there
-            default: return 0;
-        }
-    }
-};
-
-constexpr std::uint64_t ones(std::uint32_t size) { return size >= 8 ? ~0ull : (1ull << (8 * size)) - 1; }
-
 }  // namespace
 
 // ── the machine ─────────────────────────────────────────────────────
@@ -313,10 +272,9 @@ struct Machine::State {
     std::span<std::byte>                            region;    // the memory and the registers behind it
     std::vector<Placed>                             placed;
     std::vector<Watched>                            watched;
-    std::function<void(std::span<const std::byte>)> serial_out;
-    Serial                                          serial;
+    Board                                           board;
     std::deque<std::function<void()>>               pausing;
-    std::optional<Ended>                            decided;    // by the guest, awaiting the provider's stop
+    bool                                            registers_in_memory { false };    // the board's, as on arm64
     std::optional<Ended>                            over;
     Usage                                           usage;
     std::atomic<std::uint64_t>                      raised { 0 };    // a device raises from any context
@@ -397,34 +355,6 @@ struct Machine::State {
 
     // ── running it ──
 
-    std::uint64_t port(const cpu::Access& access) {
-        const auto at = static_cast<std::uint16_t>(access.address);
-        const auto value = static_cast<std::uint8_t>(access.value);
-        if (at >= kSerialPort && at < kSerialPort + 8) {
-            if (!access.write) return serial.read(at - kSerialPort);
-            if (const auto byte = serial.write(at - kSerialPort, value); byte && serial_out) serial_out(std::span(&*byte, 1));
-            return 0;
-        }
-        const auto end = [&](cpu::End how, std::string_view why) {
-            if (!decided) decided = Ended{how, std::string(why)};
-        };
-        if (access.write) {
-            // A write of several bytes puts each at the port after the one before (openhal §8.8).
-            for (std::uint32_t i = 0; i < std::min(access.size, 4u); ++i) {
-                const auto to = static_cast<std::uint16_t>(at + i);
-                const auto byte = static_cast<std::uint8_t>(access.value >> (8 * i));
-                if (to == kKeyboardPort && byte == 0xfe) end(cpu::End::reboot, "the kernel reset the machine at the keyboard controller");
-                else if (to == kResetPort && byte == kResetValue) end(cpu::End::reboot, "the kernel reset the machine");
-                else if (to == kSleepPort && (byte & 0x20) && ((byte >> 2) & 7) == kSleepType) end(cpu::End::power_off, "the kernel powered the machine off");
-                else if (to == kPanicPort && (byte & 1)) end(cpu::End::crashed, "the kernel panicked");
-            }
-            return 0;
-        }
-        if (at == kKeyboardPort || at == kSleepPort || at == kSleepStatusPort) return 0;    // nothing pends
-        if (at == kPanicPort) return 1;                           // a panic can be told
-        return ones(access.size);
-    }
-
     std::uint64_t memory_access(const cpu::Access& access) {
         for (auto& p : placed) {
             if (access.address < p.slot.base || access.address - p.slot.base >= p.slot.window) continue;
@@ -442,10 +372,11 @@ struct Machine::State {
             for (std::size_t i = part.size(); i > 0; --i) value = value << 8 | std::to_integer<std::uint64_t>(part[i - 1]);
             return value;
         }
-        return access.write ? 0 : ones(access.size);    // nothing is there
+        if (registers_in_memory) return board.memory(access);
+        return access.write ? 0 : nothing(access.size);
     }
 
-    void end(Ended ended) { over = decided ? *decided : std::move(ended); }
+    void end(Ended ended) { over = board.ended() ? *board.ended() : std::move(ended); }    // what the kernel said counts
 
     void provider_said(Source& source, const Completion& completion) {
         auto heard = said(source, completion);
@@ -454,10 +385,10 @@ struct Machine::State {
         if (const auto* access = std::get_if<cpu::Access>(&heard->message)) {
             const bool is_port = access->space == cpu::Space::port;
             ++(is_port ? usage.port_accesses : usage.device_accesses);
-            const bool was_decided = decided.has_value();
-            const std::uint64_t value = is_port ? port(*access) : memory_access(*access);
+            const bool had_ended = board.ended().has_value();
+            const std::uint64_t value = is_port ? board.port(*access) : memory_access(*access);
             say(cpu::Answer{access->processor, value});
-            if (decided && !was_decided) say(cpu::Stop{});
+            if (board.ended() && !had_ended) say(cpu::Stop{});
         } else if (auto* ended = std::get_if<cpu::Ended>(&heard->message)) {
             return end({ended->how, std::move(ended->reason)});
         } else if (std::holds_alternative<cpu::Paused>(heard->message)) {
@@ -506,8 +437,9 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
     // Everything that can be said against the machine, before any of it is made.
     Abilities here{.backend = hello->backend, .processors = hello->processors, .memory_bytes = hello->memory_bytes, .boots = {},
                    .shares = 0, .devices = {}};
-    if (std::ranges::contains(hello->modes, cpu::Mode::x86_64_long)) here.boots.push_back(Boot::linux_x86_64);
-    if (std::ranges::contains(hello->modes, cpu::Mode::x86_32_protected)) here.boots.push_back(Boot::multiboot);
+    for (const auto& [mode, boot] : {std::pair{cpu::Mode::x86_64_long, Boot::linux_x86_64}, std::pair{cpu::Mode::x86_32_protected, Boot::multiboot},
+                                     std::pair{cpu::Mode::arm64_el1, Boot::linux_arm64}})
+        if (std::ranges::contains(hello->modes, mode)) here.boots.push_back(boot);
     std::vector<std::pair<openhal::device::Device*, openhal::device::Description>> offered;
     for (auto* device : parts.devices) offered.emplace_back(device, device->describe());
     for (const auto& [device, is] : offered) {
@@ -557,13 +489,13 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
     const openhal::device::Memory memory{region.first(low), region.subspan(low, memory_bytes - low), cpu::kHighMemoryStart};
 
     std::vector<Slot> slots;
-    for (std::size_t i = 0; i < chosen.size(); ++i)
-        slots.push_back({kDeviceBase + i * kDeviceRoom, offered[chosen[i]].second.window, kFirstLine + static_cast<std::uint32_t>(i % (kLines - kFirstLine))});
+    for (std::size_t i = 0; i < chosen.size(); ++i) slots.push_back(slot_of(i, offered[chosen[i]].second.window));
     const auto start = load(spec, images, slots, memory);
     if (!start) {
         kal_close(carried);
         return std::unexpected(Reasons{start.error()});
     }
+    registers_in_memory = start->mode == cpu::Mode::arm64_el1;
     const auto created = request<cpu::Created>(link, cpu::Create{spec.processors, memory_bytes, *start}, &carried);
     kal_close(carried);
     if (!created) return std::unexpected(created.error());
@@ -600,7 +532,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
         }});
     }
 
-    serial_out = std::move(parts.serial);
+    board = Board{std::move(parts.serial)};
     for (auto& p : placed) {
         if (!p.notify.h) continue;
         auto& source = waiter.add(false, p.notify.h);
@@ -630,10 +562,7 @@ void Machine::watch(std::uintptr_t stream, std::function<bool(std::span<const st
     state_->waiter.submit(source);
 }
 
-void Machine::serial_input(std::span<const std::byte> typed) {
-    auto& kept = state_->serial.typed;
-    kept.append_range(typed.first(std::min(typed.size(), 65536 - std::min<std::size_t>(kept.size(), 65536))));
-}
+void Machine::serial_input(std::span<const std::byte> typed) { state_->board.type(typed); }
 
 void Machine::post(std::function<void()> then) { state_->waiter.ask(Ask::call, std::move(then)); }
 void Machine::pause(std::function<void()> paused) { state_->waiter.ask(Ask::pause, std::move(paused)); }
