@@ -9,9 +9,7 @@ images=$(cd "${1:?usage: whp.sh <images>}" && pwd)
 work=$(mktemp -d)
 okrun=$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)
 
-git config --global core.autocrlf false
 bash tools/ci/ohal.sh "$work/ohal"
-git -C "$work/ohal" apply "$PWD/tools/ci/whp-trace.patch"
 (cd "$work/ohal" && mcpp build -p cpu-whp)
 provider=$(find "$work/ohal/target" -type f -name openhal-cpu-whp.exe -path '*/bin/*' | head -n 1)
 [ -n "$provider" ] || { echo "::error::openhal-cpu-whp was not built"; exit 1; }
@@ -30,12 +28,16 @@ export MVM_E2E_OKRUN=$(cygpath -w "$work/loader/okrun")
 export MVM_E2E_IMAGE=$(cygpath -w "$images/mvm-program-e2e.oke")
 export MVM_E2E_OPENARCH=$(cygpath -w "$images/programs/openarch-switch")
 
-chmod +x "$images"/programs/*.oke
-base="console=ttyS0 reboot=k panic=-1 ignore_loglevel apic=verbose"
-for more in "" "tsc_early_khz=2000000" "lpj=8000000"; do
-  echo "===== $base $more"
-  began=$SECONDS
-  timeout 60 okrun "$images/programs/mvm.oke" run --kernel "$MVM_E2E_KERNEL" --processors 2 --memory 256M \
-    --provider "$MVM_E2E_PROVIDER" --append "$base $more" < /dev/null 2>&1 || echo "status $?"
-  echo "===== took $((SECONDS - began)) s"
+status=0
+export RUN_LIMIT=600    # a machine that hangs is told apart from one that is slow
+bash tools/ci/run.sh "$images" 2>&1 | tee "$work/run.txt" || status=1
+# They give the machine this system's `/` as its root and run its shell and compiler inside.
+expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites '
+expected+='Share.ATreeIsFoundIdenticalAndChangesReachIt Share.ManyFilesAreOpenedOneAfterAnother '
+for skipped in $(sed -n 's/^ *skip \([^ ]*\) .*/\1/p' "$work/run.txt" | sort -u); do
+  case "$expected" in
+    *" $skipped "*) ;;
+    *) echo "::error::$skipped was skipped with the Windows Hypervisor Platform here"; status=1 ;;
+  esac
 done
+exit $status
