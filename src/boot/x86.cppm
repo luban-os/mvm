@@ -203,12 +203,11 @@ std::expected<openhal::cpu::Start, std::string> load_linux(const MachineSpec& sp
 
 std::expected<openhal::cpu::Start, std::string> load_multiboot(const MachineSpec& spec, const Images& images, Target& target) {
     const auto image = images.kernel;
-    std::size_t header = 0;
-    while (header + 32 <= image.size() && field(image, header, 4) != 0x1badb002) header += 4;
+    const auto header = *multiboot_header(image);    // the one `recognize` has held to the image
     const auto own = field(image, header + 12, 4), load = field(image, header + 16, 4), load_end = field(image, header + 20, 4),
                zero_end = field(image, header + 24, 4), entry = field(image, header + 28, 4);
     const std::uint64_t low = std::min(spec.memory_bytes, kLowMemoryEnd);
-    // `recognize` has held the addresses to the image; here they are held to the machine.
+    // Here its addresses are held to the machine.
     if (load < kMegabyte || std::max(load_end, zero_end) > low)
         return std::unexpected(std::format("the kernel asks to lie at {:#x} to {:#x}, outside what this machine gives it", load, std::max(load_end, zero_end)));
     target.copy(load, image.subspan(static_cast<std::size_t>(header - (own - load)), static_cast<std::size_t>(load_end - load)));

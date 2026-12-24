@@ -183,6 +183,20 @@ UTest Boot__AMultibootKernelIsEnteredInProtectedMode{"Boot.AMultibootKernelIsEnt
     expect(eq(at(l.ram, 0x100800, 1), 0u)) << "what the file does not hold stays zero";
 }};
 
+UTest Boot__TheMultibootHeaderWhoseSumIsRightIsUsed{"Boot.TheMultibootHeaderWhoseSumIsRightIsUsed", tag{"boot"},
+                                                     clause{"MVM-BOOT-MULTIBOOT"}, [] {
+    // What only looks like a header comes first, and says other addresses.
+    Image image = multiboot_kernel();
+    std::copy_n(image.begin(), 32, image.begin() + 0x40);
+    put(image, 0x40 + 12, 0x100040, 4);    // where the second one lies
+    put(image, 8, 1, 4);                   // the sum of the first
+    put(image, 28, 0x100400, 4);           // where it is entered
+    expect(recognize(image) == Boot::multiboot);
+    const auto l = loaded({.memory_bytes = kRam, .kernel = {.boot = Boot::multiboot}}, image);
+    expect(fatal(l.start.has_value())) << l.start.error_or("");
+    expect(eq(l.start->instruction, 0x100020u));
+}};
+
 UTest Boot__AKernelThatDoesNotFitSaysWhy{"Boot.AKernelThatDoesNotFitSaysWhy", tag{"boot"}, clause{"MVM-REFUSED-BEFORE-START"}, [] {
     const auto why = [](const Loaded& l) { return l.start.error_or("placed"); };
     expect(why(loaded({.memory_bytes = 8u << 20}, linux_kernel())).starts_with("the kernel needs memory"));

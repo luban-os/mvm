@@ -24,6 +24,8 @@ std::string unless_said(std::string command_line, std::string_view word);
 // How the kernel in an image expects to be started, by the image itself. The error says what is missing
 // for the machine to start it.
 std::expected<Boot, std::string> recognize(std::span<const std::byte> image);
+// Where the multiboot header of an image is: the first one whose sum is right.
+std::optional<std::size_t> multiboot_header(std::span<const std::byte> image);
 
 struct Kernel {
     Boot        boot { Boot::linux_x86_64 };
@@ -165,15 +167,20 @@ std::expected<Boot, std::string> recognize(std::span<const std::byte> image) {
         if (*read<std::uint64_t>(image, 16) == 0) return std::unexpected("it is a Linux for arm64 that does not say how much memory it takes");
         return Boot::linux_arm64;
     }
-    for (std::size_t at = 0; at + 12 <= std::min(image.size(), kMultibootSearch); at += 4) {
-        const auto magic = *read<std::uint32_t>(image, at);
-        if (magic != kMultibootMagic || magic + *read<std::uint32_t>(image, at + 4) + *read<std::uint32_t>(image, at + 8) != 0)
-            continue;
-        if (auto wrong = wrong_multiboot(image, at)) return std::unexpected(*wrong);
+    if (const auto header = multiboot_header(image)) {
+        if (auto wrong = wrong_multiboot(image, *header)) return std::unexpected(*wrong);
         return Boot::multiboot;
     }
     if (read<std::uint16_t>(image, 0) == kGzip) return std::unexpected("it is compressed: a kernel is given as what is in it");
     return std::unexpected("it is neither a Linux for x86_64 or arm64 nor an image with a multiboot header");
+}
+
+std::optional<std::size_t> multiboot_header(std::span<const std::byte> image) {
+    for (std::size_t at = 0; at + 12 <= std::min(image.size(), kMultibootSearch); at += 4)
+        if (*read<std::uint32_t>(image, at) == kMultibootMagic
+            && kMultibootMagic + *read<std::uint32_t>(image, at + 4) + *read<std::uint32_t>(image, at + 8) == 0)
+            return at;
+    return std::nullopt;
 }
 
 std::vector<std::string> refusals(const MachineSpec& spec, const Abilities& here) {
