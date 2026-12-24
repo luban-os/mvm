@@ -509,8 +509,8 @@ UTest Machine__WhatCannotBeGivenIsRefusedWithEveryReason{"Machine.WhatCannotBeGi
         const auto ran = run(provider, {.asked = asked, .devices = {&echo}, .guest = {}, .before = {}}, by_threads);
         const std::vector<std::string> why {"8 processors are asked for, and 2 can be given",
                                             "there is no device `display` here",
-                                            "the kernel is started the way of multiboot, not of linux-x86_64",
-                                            "there are not as many `echo` devices as are asked for"};
+                                            "2 `echo` devices are asked for, and 1 can be given",
+                                            "the kernel is started the way of multiboot, not of linux-x86_64"};
         expect(ran.why == why) << std::ranges::to<std::string>(std::views::join_with(ran.why, std::string_view("; ")));
         expect(!provider.created) << "nothing was asked for";
 

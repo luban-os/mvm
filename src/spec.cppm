@@ -46,7 +46,7 @@ struct MachineSpec {
     std::uint64_t            memory_bytes { 256ull << 20 };
     Kernel                   kernel;
     std::vector<Share>       shares;
-    std::vector<std::string> devices;    // openhal's names for the rest: `console`, `random`, `display`
+    std::vector<std::string> devices;    // openhal's names for the rest, one for each: `console`, `block`, `gpu`
 };
 
 // What can be given here: the processors' back end and the devices whoever puts the machine together has.
@@ -179,6 +179,10 @@ std::vector<std::string> refusals(const MachineSpec& spec, const Abilities& here
     }
     for (const auto& d : spec.devices)
         if (!has(here.devices, d)) say("there is no device `{}` here", d);
+    for (const std::string& d : std::set<std::string>(spec.devices.begin(), spec.devices.end())) {
+        const auto wanted = std::ranges::count(spec.devices, d), there = std::ranges::count(here.devices, d);
+        if (there > 0 && wanted > there) say("{} `{}` devices are asked for, and {} can be given", wanted, d, there);
+    }
     return why;
 }
 

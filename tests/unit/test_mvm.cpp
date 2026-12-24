@@ -135,6 +135,10 @@ UTest Mvm__AMachineThatCannotBeGivenIsRefusedWithEveryReason{"Mvm.AMachineThatCa
     expect(eq(why([](auto& s, auto&) { s.shares[1].tag = std::string(37, 'x'); }), Said{"a shared directory's name has 1 to 36 bytes: `" + std::string(37, 'x') + "`"}));
     expect(eq(why([](auto& s, auto&) { s.shares[1].write = true; }), Said{"`tools` can be written, so it cannot be said not to change"}));
     expect(eq(why([](auto& s, auto&) { s.devices.push_back("display"); }), Said{"there is no device `display` here"}));
+    // A machine may have several of one, as disks: as many as were brought.
+    expect(why([](auto& s, auto& a) { s.devices = {"block", "block"}; a.devices = {"block", "block"}; }).empty());
+    expect(eq(why([](auto& s, auto& a) { s.devices = {"block", "block", "block"}; a.devices = {"block", "block"}; }),
+              Said{"3 `block` devices are asked for, and 2 can be given"}));
     // Where there is no back end at all, everything that follows from it is said too.
     expect(eq(refusals(asked(), {}).size(), std::size_t{7}));
 }};

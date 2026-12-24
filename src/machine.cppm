@@ -465,8 +465,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
         return false;
     };
     for (std::size_t i = 0; i < spec.shares.size(); ++i) choose("share");
-    for (const auto& name : spec.devices)
-        if (!choose(name) && std::ranges::contains(here.devices, name)) why.push_back(std::format("there are not as many `{}` devices as are asked for", name));
+    for (const auto& name : spec.devices) choose(name);
     if (chosen.size() > kMostDevices) why.push_back(std::format("{} devices are asked for, and at most {} can be had", chosen.size(), kMostDevices));
     for (const auto i : chosen)
         if (offered[i].second.window > kDeviceRoom) why.push_back(std::format("the registers of `{}` do not fit a device's place", offered[i].second.name));
