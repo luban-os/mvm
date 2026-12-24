@@ -29,7 +29,7 @@ openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "33946c743b
 openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "33946c743b576b933ace5eb8bb7c23aea2df05a5" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
 # A shared directory is answered by xfs's file service.
-luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "2d6c84060af8b798003f75e7471019d6929f3984" }
+luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "f132236d59b7465b6f5af3f04d0fafb7edeaef0c" }
 mcpplibs.os = "0.4.22"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
