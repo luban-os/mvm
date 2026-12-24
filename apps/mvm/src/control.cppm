@@ -71,16 +71,22 @@ public:
             if (kal_conn_send(connection_, &out, &sent) != kal_ok) return;    // the other end has gone
         }
     }
-    // The next frame; nothing when the other end has gone or does not speak openbus.
+    // The next frame; nothing when the other end has gone, or, which is said, cannot be understood.
     std::optional<Frame> next() {
         for (;;) {
             auto decoded = decoder_.next();
-            if (!decoded) return std::nullopt;
+            if (!decoded) {
+                std::println(std::cerr, "mvm: what the other end said is not openbus");
+                return std::nullopt;
+            }
             if (*decoded) return std::move(**decoded);
             std::array<char, 65536> bytes;
             std::array<kal_handle, 16> handles;
             kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
-            if (kal_conn_recv(connection_, &in) != kal_ok) return std::nullopt;
+            if (const int e = kal_conn_recv(connection_, &in); e != kal_ok) {
+                if (e != kal_err_closed) std::println(std::cerr, "mvm: what the other end said cannot be received: openkal's error {}", e);
+                return std::nullopt;
+            }
             decoder_.feed({bytes.data(), in.len});
             handles_.insert(handles_.end(), handles.begin(), handles.begin() + static_cast<std::ptrdiff_t>(in.count));
         }

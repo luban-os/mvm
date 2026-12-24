@@ -108,7 +108,7 @@ struct Router {
     std::string          console, control;    // what has come on the streams opened as 7 and 8
     std::vector<std::string> offered;
 
-    explicit Router(std::vector<std::string> arguments) {
+    explicit Router(std::vector<std::string> arguments, os::process::stdio err = os::process::stdio::inherit) {
         kal_conn mine{}, theirs{};
         expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
         connection = mine;
@@ -116,7 +116,8 @@ struct Router {
         os::process::spawn_options options;
         set_program(options, std::move(arguments));
         options.input_channel = &given;
-        options.out = options.err = os::process::stdio::inherit;
+        options.out = os::process::stdio::inherit;
+        options.err = err;
         options.bound_lifetime = true;
         auto started = os::process::process::spawn(options);
         expect(fatal(started.has_value()));
@@ -125,7 +126,9 @@ struct Router {
     ~Router() {
         if (connection.h) kal_close(kal_handle{kal::kind::conn, connection.h});
     }
-    void send(Kind kind, std::uint32_t channel, std::string payload, std::span<kal_handle> handles = {}, std::uint16_t codec = 2) {
+    // More handles than one message carries go over several, each with a part of the frame.
+    // Whether all of it went.
+    bool send(Kind kind, std::uint32_t channel, std::string payload, std::span<kal_handle> handles = {}, std::uint16_t codec = 2) {
         Frame f;
         f.kind = static_cast<std::uint8_t>(kind);
         f.channel = channel;
@@ -133,15 +136,23 @@ struct Router {
         f.flags = handles.empty() ? 0 : openbus::flag::descriptors;
         f.payload = std::move(payload);
         std::string bytes = openbus::encode(f);
-        const kal_message out{sizeof(kal_message), bytes.data(), bytes.size(), handles.data(), handles.size()};
-        kal_uintptr sent = 0;
-        expect(kal_conn_send(connection, &out, &sent) == kal_ok);
+        constexpr std::size_t kPiece = 4096, kBeside = 16;
+        std::size_t pieces = std::max((bytes.size() + kPiece - 1) / kPiece, (handles.size() + kBeside - 1) / kBeside);
+        for (std::size_t at = 0, first = 0; pieces > 0; --pieces) {
+            const auto length = (bytes.size() - at + pieces - 1) / pieces, count = std::min(kBeside, handles.size() - first);
+            const kal_message out{sizeof(kal_message), bytes.data() + at, length, handles.data() + first, count};
+            kal_uintptr sent = 0;
+            if (kal_conn_send(connection, &out, &sent) != kal_ok) return false;
+            at += length;
+            first += count;
+        }
+        return true;
     }
     void call(std::uint32_t channel, std::string_view path, const Fields& body = {}, std::span<kal_handle> handles = {}) {
-        send(Kind::call, channel, openbus::address(Fields{{"path", std::string("host/h/") + std::string(path)}}, body.encode()), handles);
+        expect(send(Kind::call, channel, openbus::address(Fields{{"path", std::string("host/h/") + std::string(path)}}, body.encode()), handles));
     }
     void open(std::uint32_t channel, std::string_view path) {
-        send(Kind::stream_open, channel, openbus::address(Fields{{"path", std::string(path)}, {"credit", "65536"}}, {}));
+        expect(send(Kind::stream_open, channel, openbus::address(Fields{{"path", std::string(path)}, {"credit", "65536"}}, {})));
     }
     std::optional<Frame> next() {
         for (;;) {
@@ -170,7 +181,7 @@ struct Router {
         const auto hello = next();
         expect(fatal(hello && hello->is(Kind::hello)));
         expect(eq(Fields::decode(hello->payload)->value("openbus"), std::string("0.2")));
-        send(Kind::welcome, hello->channel, Fields{{"router", "test"}}.encode());
+        expect(send(Kind::welcome, hello->channel, Fields{{"router", "test"}}.encode()));
     }
 };
 
@@ -836,6 +847,64 @@ UTest Program__ItIsToldWhatToDoOverOpenbus{"Program.ItIsToldWhatToDoOverOpenbus"
     expect(eq(status->code, 5));
     for (const std::string_view path : {"machine/start", "machine/control", "machine/ended"})
         expect(std::ranges::contains(router.offered, path)) << path;
+}};
+
+// As many devices as a machine has places for: the shares, and the three every machine has.
+UTest Program__AMachineSharesManyDirectories{"Program.AMachineSharesManyDirectories", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    for (const std::size_t count : {15, 16, 31, 32, 33, 48, 61, 62}) {
+        Router router{{"serve"}};
+        router.welcome();
+        kal_conn mine{}, theirs{};
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
+        std::thread provider(pretend, theirs, std::string("x"));
+        Fields fields{{"memory", "33554432"}, {"provider", "1"}};
+        std::vector<kal_handle> handles {kal_handle{kal::kind::file, kernel.handle()}};
+        for (std::size_t i = 0; i < count; ++i) {
+            fields.add("share", std::format("p{}:ro", i));
+            handles.push_back(kal_handle{kal::kind::dir, directory(scratch.at).h});
+        }
+        handles.push_back(kal_handle{kal::kind::conn, mine.h});
+        router.call(1, "machine/start", fields, handles);
+        for (std::size_t i = 1; i < handles.size(); ++i) kal_close(handles[i]);
+        const auto why = reason_of(router.await(Kind::reply, 1));
+        if (count <= 61) expect(eq(why, std::string("reply"))) << count;
+        else expect(eq(why, std::string("denied: 65 devices are asked for, and at most 64 can be had")));
+        router.call(2, "machine/power-off");
+        static_cast<void>(router.await(Kind::event, 0));
+        provider.join();
+    }
+}};
+
+// A program holds only so many directories to less than their handles would give it (openkal: 64), and one it is given so
+// is one. What it cannot take ends it, and is said.
+UTest Program__WhatCannotBeReceivedIsSaid{"Program.WhatCannotBeReceivedIsSaid", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    Router router{{"serve"}, os::process::stdio::pipe};
+    router.welcome();
+    const kal_dir whole = directory(scratch.at);
+    kal_dir_rights rights{};
+    rights.self_size = sizeof rights;
+    rights.flags = kal::fs::dir_read_only.bits;
+    kal_dir read{};
+    expect(fatal(kal_fs_dir_attenuate(whole, &rights, &read) == kal_ok));
+    Fields fields;
+    std::vector<kal_handle> handles {kal_handle{kal::kind::file, kernel.handle()}};
+    for (std::size_t i = 0; i < 80; ++i) {
+        fields.add("share", std::format("p{}:ro", i));
+        handles.push_back(kal_handle{kal::kind::dir, read.h});
+    }
+    static_cast<void>(router.send(Kind::call, 1, openbus::address(Fields{{"path", "machine/start"}}, fields.encode()), handles));
+    std::string said;
+    while (const auto part = router.program.read_error()) {
+        if (part->empty()) break;
+        said += *part;
+    }
+    expect(said.starts_with("mvm: what the other end said cannot be received")) << said;
+    expect(eq(router.program.wait()->code, 1));
+    for (const auto d : {whole, read}) kal_close(kal_handle{kal::kind::dir, d.h});
 }};
 
 UTest Program__ARefusedStartLeavesNoProvider{"Program.ARefusedStartLeavesNoProvider", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
