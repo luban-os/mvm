@@ -24,10 +24,10 @@ luban.mvm = { path = "../.." }
 openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "6d2028789f0764d66e1e74a5f6ea358bd94aacc5" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "d11eb9b22325a5925e7f60b69cf5f35a58263cc8" }
-openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "fd4127f8e2c4ecc96ddff45f37d5cd4b61036acd" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "df57ce1b8a55208d4ff9ac5306e197478541e5dc" }
+openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "d2280367811cbc5999d827f6d8f5953248e19b8d" }
 # A shared directory is answered by xfs's file service.
-luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "472eb5fafbd7787215927f3542748dc8036870e0" }
+luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "89fb26b75fda125ccdf5ea4bae3d8335b442f921" }
 mcpplibs.os = "0.4.22"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
@@ -42,7 +42,7 @@ mcpplibs.openkal-windows = ">=0.24.3, <0.25.0"
 
 # The images' C library, runner and implementations: the group that holds openkal 0.27.4.
 [target.'cfg(os = "openkal")']
-platform = "openkal-platform@0.33.13"
+platform = "openkal-platform@0.33.14"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"

@@ -44,7 +44,7 @@ mcpplibs.openkal-windows = ">=0.24.3, <0.25.0"
 
 # The images' C library, runner and implementations: the group that holds openkal 0.27.4.
 [target.'cfg(os = "openkal")']
-platform = "openkal-platform@0.33.13"
+platform = "openkal-platform@0.33.14"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
