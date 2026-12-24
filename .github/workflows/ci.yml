@@ -2,7 +2,8 @@ name: CI
 
 # One image for each processor, built once on Linux; the same bytes run on every system (AGENTS.md).
 # The job `native` builds for Linux itself and judges the requirements of tests/ledgers; the job `kvm`
-# runs them with the processor itself and also judges tests/ledgers/kvm.txt.
+# runs them with the processor itself and also judges tests/ledgers/kvm.txt; the job `arm64` starts a Linux
+# for arm64 with mvm, in an emulated arm64 machine that has KVM.
 
 on:
   push:
@@ -66,6 +67,18 @@ jobs:
       - name: Report
         if: always()
         run: if [ -f target/mtest/report.md ]; then cat target/mtest/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+  arm64:
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/ci/tools.sh mcpp
+      - name: The emulator
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-arm cpio
+      - name: A Linux for arm64 starts a Linux
+        run: bash tools/ci/arm64.sh
 
   images:
     name: images (built once)
