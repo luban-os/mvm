@@ -37,6 +37,16 @@ struct Reach {
 // Adds what one `--net` says: `any`, `loopback:<port>` or `<host>[:<port>]`. False for what is none of them.
 bool take_net(std::string_view text, Reach& reach);
 
+// One disk of a machine: the file that is it, and where `changes` names one, that one keeps what is written
+// while `path` is only read.
+struct DiskAsked {
+    std::string path;
+    std::string changes;
+    bool        write{true};
+};
+// `<file>[:ro|:keep=<file>]`; nothing for what is not that.
+std::optional<DiskAsked> disk_of(std::string_view text);
+
 struct Run {
     std::string                  kernel, initial_files;
     std::optional<std::string>   command_line;
@@ -46,6 +56,7 @@ struct Run {
     std::uint64_t                memory_bytes { 512ull << 20 };
     Owner                        owner;
     Reach                        net;    // no network card where it names nothing
+    std::vector<DiskAsked>       disks;    // in the guest's order
 };
 
 struct Serve {
@@ -68,7 +79,7 @@ std::optional<std::uint64_t> size_of(std::string_view text);
 inline constexpr std::string_view kUsage =
     "mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]\n"
     "        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]\n"
-    "        [--net <host>[:<port>]|any|loopback:<port>]\n"
+    "        [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:ro|:keep=<file>]]\n"
     "mvm serve [--provider <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
@@ -132,6 +143,21 @@ bool take_net(std::string_view text, Reach& reach) {
     return true;
 }
 
+std::optional<DiskAsked> disk_of(std::string_view text) {
+    DiskAsked disk;
+    if (const auto at = text.rfind(":keep="); at != std::string_view::npos) {
+        disk.changes = text.substr(at + 6);
+        text = text.substr(0, at);
+        if (disk.changes.empty()) return std::nullopt;
+    } else if (text.ends_with(":ro")) {
+        text.remove_suffix(3);
+        disk.write = false;
+    }
+    if (text.empty()) return std::nullopt;
+    disk.path = text;
+    return disk;
+}
+
 std::optional<Owner> owner_of(std::string_view text) {
     const auto colon = text.find(':');
     if (colon == std::string_view::npos) return std::nullopt;
@@ -164,7 +190,7 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         const bool known = option == "--provider"
                            || (verb == "run" && (option == "--kernel" || option == "--initrd" || option == "--append"
                                                  || option == "--share" || option == "--owner" || option == "--processors"
-                                                 || option == "--memory" || option == "--net"));
+                                                 || option == "--memory" || option == "--net" || option == "--disk"));
         if (!known) return std::unexpected(std::format("`mvm {}` has no `{}`", verb, option));
         if (++i == arguments.size()) return std::unexpected(std::format("`{}` needs a value", option));
         const std::string& value = arguments[i];
@@ -175,6 +201,11 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         else if (option == "--append") run.command_line = value;
         else if (option == "--net") {
             if (!take_net(value, run.net)) return wrong("`any`, `loopback:<port>` or <host>[:<port>]");
+        }
+        else if (option == "--disk") {
+            const auto disk = disk_of(value);
+            if (!disk) return wrong("<file>[:ro|:keep=<file>]");
+            run.disks.push_back(*disk);
         }
         else if (option == "--owner") {
             const auto owner = owner_of(value);

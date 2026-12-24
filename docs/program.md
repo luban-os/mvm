@@ -8,7 +8,7 @@ One process holds one machine. Its processors are a provider's, in a process of 
 ```text
 mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]
         [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
-        [--net <host>[:<port>]|any|loopback:<port>]
+        [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:ro|:keep=<file>]]
 ```
 
 - The kernel is a Linux (`vmlinuz` for x86_64, `Image` for arm64), or an image with a multiboot header that
@@ -18,8 +18,8 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
 - The console is the program's input and output: a Linux's virtio console, and the serial port for what a
   kernel writes before it has drivers. A multiboot kernel reads the serial port. On a terminal the keys go
   to the kernel as they are and `Ctrl-]` turns the machine off.
-- The kernel has a console, a random source, a virtio-fs device for each `--share`, and a network card where
-  there is a `--net`.
+- The kernel has a console, a random source, a virtio-fs device for each `--share`, a disk for each `--disk`,
+  and a network card where there is a `--net`.
 
 ## Shared directories
 
@@ -51,10 +51,20 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 | 3 | reset itself |
 | 4 | crashed |
 | 5 | was turned off from outside |
-| 6 | failed: the processors or their provider |
+| 6 | failed: the processors, their provider or a disk |
 
 The provider is `--provider`, else the one `MVM_PROVIDER` names, else this system's beside `mvm` or on `PATH`:
 `openhal-cpu-kvm` on Linux, `openhal-cpu-hvf` on macOS, `openhal-cpu-whp` on Windows. It ends with `mvm`.
+
+## Disks
+
+Each `--disk` is a virtio-blk device, and a Linux names them `vda`, `vdb` and on in the order they are said.
+The file is the disk, byte for byte; it is written in place and keeps its size. With `:ro` it is only read.
+With `:keep=<file>` it is only read too, and what is written goes to the second file, which is made when it is
+not there and is good over a file of the same size: so that many machines start from one image (openhal's
+`disk::Overlay`). A file that cannot be opened, or a second file that is not one of these, is a reason before
+anything starts. What a guest's flush was answered for is in the file; should the system fail to keep what was
+written, `mvm` says so and ends as one that failed.
 
 ## The network
 
@@ -125,6 +135,7 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `initial-files` = `1` | then a handle: the files the kernel starts with |
 | `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory |
 | `owner` | `<uid>:<gid>`: whom the files of every share belong to inside; `0:0` unless said |
+| `disks` (repeated) | `rw`, `ro` or `keep`, and for each then a handle: the disk's file; after that of a `keep`, one for the file that keeps changes. A refusal names a disk by its place: `disk 1` |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
 | `network` = `1` | a network card whose connections the other end opens; no handle |
 

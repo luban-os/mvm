@@ -59,3 +59,7 @@ MVM-SLOW-WORK
 # what `mvm run --net` says is what a machine may reach: by the name or address it went by, and this computer only
 # by the ports of its loopback that were said; a Linux is given its address on its command line
 MVM-PROGRAM-NET
+
+# a machine's disks are files of this system, in the order they are said: one that cannot be used is a reason
+# before anything starts, and nothing of it is changed
+MVM-PROGRAM-DISKS

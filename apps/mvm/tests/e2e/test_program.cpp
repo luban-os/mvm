@@ -14,6 +14,7 @@ import mcpplibs.os.process;
 import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
+import openhal.disk;
 import openkal.conn;
 import openkal.datagram;
 import openkal.fs;
@@ -558,6 +559,39 @@ void say_line(const std::string& line) { std::cout << line << '\n' << std::flush
 
 std::string started(const std::optional<Fetched>& fetched) { return fetched ? fetched->start : std::string("refused\n"); }
 
+// The first program of a machine with three disks: `vda`, with a partition; `vdb`, only read; `vdc`, whose file
+// is only read and keeps what is written apart.
+child disk_guest{"disk-guest", [](std::vector<std::string>) {
+    const auto word = [](const std::string& path) {
+        std::string value;
+        std::ifstream(path) >> value;
+        return value;
+    };
+    const auto first_bytes = [](const char* path) {
+        std::array<char, 8> bytes{};
+        std::ifstream(path, std::ios::binary).read(bytes.data(), bytes.size());
+        return std::string(bytes.data(), bytes.size());
+    };
+    // Whether `text` was written at the start of `path` and is durable.
+    const auto wrote = [](const char* path, std::string_view text) {
+        const auto file = os::file::open(path, {.write = true});
+        if (!file) return false;
+        const kal_file disk{file->handle()};
+        return kal_fs_write_at(disk, text.data(), text.size(), 0) == static_cast<kal_intptr>(text.size())
+               && kal_stream_flush(kal::fs::stream_of(disk)) == kal_ok;
+    };
+    for (const std::string_view name : {"vda", "vdb", "vdc"})
+        say_line(std::format("{} {} sectors, read-only {}", name, word(std::format("/sys/block/{}/size", name)),
+                             word(std::format("/sys/block/{}/ro", name))));
+    say_line("vda1 " + word("/sys/block/vda/vda1/start"));
+    say_line(std::format("vdb holds {}, written {}", first_bytes("/dev/vdb"), wrote("/dev/vdb", "over it\n")));
+    say_line(std::format("vdc holds {}", first_bytes("/dev/vdc")));
+    say_line(std::format("vda1 written {}", wrote("/dev/vda1", "written inside\n")));
+    say_line(std::format("vdc written {}", wrote("/dev/vdc", "kept apart\n")));
+    say_line("done");
+    return 0;
+}};
+
 // The first program of a machine whose connections are asked of who started it.
 child net_guest{"net-guest", [](std::vector<std::string>) {
     const std::string named = looked_up("files.test"), other = looked_up("other.test");
@@ -1028,4 +1062,137 @@ UTest Program__ALinuxByHandReachesWhatWasSaid{"Program.ALinuxByHandReachesWhatWa
                                            second.port))) << complained;
     expect(eq(first.asked.load(), 1));
     expect(eq(second.asked.load(), 0)) << "nothing but the port that was said";
+}};
+
+namespace {
+
+constexpr std::size_t kMiB = 1u << 20;
+
+// An image of 8 MiB whose partition table says one partition, from its second MiB to its end.
+std::string partitioned() {
+    std::string image(8 * kMiB, '\0');
+    image[446 + 4] = '\x83';
+    for (int i = 0; i < 4; ++i) {
+        image[446 + 8 + i] = static_cast<char>((2048u >> (8 * i)) & 0xff);
+        image[446 + 12 + i] = static_cast<char>((14336u >> (8 * i)) & 0xff);
+    }
+    image[510] = '\x55';
+    image[511] = '\xaa';
+    return image;
+}
+
+std::string read_whole(const std::filesystem::path& at) {
+    std::ifstream in(at, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+}  // namespace
+
+UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid", tag{"program"}, clause{"MVM-PROGRAM-DISKS"}, [] {
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    std::ofstream(scratch.at / "disk", std::ios::binary) << std::string(kMiB, 'd');
+    std::ofstream(scratch.at / "other", std::ios::binary) << "not what keeps changes";
+    const auto ran = [&](std::string disk) {
+        os::process::spawn_options options;
+        set_program(options, {"run", "--kernel", (scratch.at / "kernel").string(), "--disk", disk});
+        options.out = options.err = os::process::stdio::pipe;
+        auto started = os::process::process::spawn(options);
+        expect(fatal(started.has_value()));
+        std::string said;
+        while (const auto part = started->read_error()) {
+            if (part->empty()) break;
+            said += *part;
+        }
+        const auto status = started->wait();
+        expect(eq(status ? status->code : -1, 1)) << said;
+        return said;
+    };
+    expect(ran((scratch.at / "none").string()).contains((scratch.at / "none").string()));
+    const std::string other = (scratch.at / "other").string();
+    expect(ran((scratch.at / "disk").string() + ":keep=" + other).contains(
+        std::format("`{}`: the file for changes is not one of openhal.disk's", other)));
+    expect(eq(read_whole(scratch.at / "other"), std::string("not what keeps changes"))) << "what is not one is left alone";
+
+    // Over a connection the files come with the call: what is not one is said by the disk's place.
+    Router router{{"serve"}};
+    router.welcome();
+    auto disk = os::file::open(scratch.at / "disk", {.write = true});
+    auto bad = os::file::open(scratch.at / "other", {.write = true});
+    expect(fatal(disk && bad));
+    const auto start = [&](std::uint32_t channel, const Fields& asked, std::vector<kal_handle> disks) {
+        kal_conn mine{}, theirs{};
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
+        std::thread other(pretend, theirs, std::string());
+        std::vector<kal_handle> handles {kal_handle{kal::kind::file, kernel.handle()}};
+        handles.append_range(disks);
+        handles.push_back(kal_handle{kal::kind::conn, mine.h});
+        router.call(channel, "machine/start", asked, handles);
+        kal_close(handles.back());
+        return other;
+    };
+    const kal_handle whole_disk{kal::kind::file, disk->handle()}, not_one{kal::kind::file, bad->handle()};
+    auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {whole_disk, not_one});
+    expect(eq(reason_of(router.await(Kind::reply, 1)),
+              std::string("denied: `the changes of disk 1`: the file for changes is not one of openhal.disk's")));
+    first.join();
+    auto second = start(2, Fields{{"disks", "rw"}, {"disks", "sideways"}, {"provider", "1"}}, {whole_disk, whole_disk});
+    expect(reason_of(router.await(Kind::reply, 2)).starts_with("denied: `sideways` is not a way to have a disk"));
+    second.join();
+    // Two disks, one only read, are two block devices of the machine.
+    Fields two{{"disks", "rw"}, {"disks", "ro"}, {"provider", "1"}};
+    auto third = start(3, two, {whole_disk, whole_disk});
+    expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("reply")));
+    router.call(4, "machine/power-off");
+    expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));
+    expect(router.await(Kind::event, 0).has_value());
+    third.join();
+}};
+
+UTest Program__ALinuxsDisksAreFilesHere{"Program.ALinuxsDisksAreFilesHere", tag{"program"}, clause{"MVM-LINUX-DISKS"}, provider,
+                                        a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    const std::string first = partitioned(), second(4 * kMiB, 'b'), third(4 * kMiB, 'c');
+    std::ofstream(scratch.at / "a", std::ios::binary) << first;
+    std::ofstream(scratch.at / "b", std::ios::binary) << second;
+    std::ofstream(scratch.at / "c", std::ios::binary) << third;
+    loader_for(scratch.at, "", "disk-guest");
+    os::process::spawn_options options;
+    set_program(options, {"run", "--kernel", std::getenv("MVM_E2E_KERNEL"), "--initrd", (scratch.at / "initrd").string(), "--memory",
+                          "512M", "--share", "first=" + (scratch.at / "first").string() + ":ro", "--append",
+                          "console=hvc0 reboot=k panic=-1 quiet", "--disk", (scratch.at / "a").string(), "--disk",
+                          (scratch.at / "b").string() + ":ro", "--disk",
+                          (scratch.at / "c").string() + ":keep=" + (scratch.at / "changes").string(), "--provider",
+                          std::getenv("MVM_E2E_PROVIDER")});
+    options.in = options.out = os::process::stdio::pipe;
+    options.err = os::process::stdio::inherit;
+    options.bound_lifetime = true;
+    auto program = os::process::process::spawn(options);
+    expect(fatal(program.has_value()));
+    std::string said;
+    while (const auto part = program->read_output()) {
+        if (part->empty()) break;
+        said += *part;
+    }
+    const auto status = program->wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 0)) << said;
+    for (const std::string_view line : {"vda 16384 sectors, read-only 0", "vdb 8192 sectors, read-only 1",
+                                        "vdc 8192 sectors, read-only 0", "vda1 2048", "vdb holds bbbbbbbb, written false",
+                                        "vdc holds cccccccc", "vda1 written true", "vdc written true", "done"})
+        expect(said.contains(line)) << line << "\nof:\n" << said;
+    // What was written inside is in the file of the disk, at its partition's place; the others are as they were.
+    std::string expected = first;
+    expected.replace(kMiB, 15, "written inside\n");
+    expect(read_whole(scratch.at / "a") == expected);
+    expect(read_whole(scratch.at / "b") == second);
+    expect(read_whole(scratch.at / "c") == third) << "the file under the changes is only read";
+    const auto under = os::file::open(scratch.at / "c");
+    const auto changes = os::file::open(scratch.at / "changes", {.write = true});
+    expect(fatal(under && changes));
+    const auto over = openhal::disk::Overlay::over(kal_file{under->handle()}, kal_file{changes->handle()});
+    expect(fatal(over.has_value())) << over.error_or("");
+    std::array<std::byte, 16> read{};
+    expect((*over)->read(0, read));
+    expect(std::string(reinterpret_cast<const char*>(read.data()), read.size()) == "kept apart\nccccc");
 }};

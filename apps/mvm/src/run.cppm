@@ -3,9 +3,11 @@ export module luban.mvm.program.run;
 
 import std;
 import luban.mvm;
+import luban.mvm.program.disks;
 import luban.mvm.program.net;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
+import mcpplibs.os.file;
 import mcpplibs.os.terminal;
 import openhal.cpu;
 import openhal.device;
@@ -25,6 +27,8 @@ module :private;
 namespace luban::mvm::program {
 
 namespace {
+
+namespace os = mcpplibs::os;
 
 constexpr std::byte kLeave {0x1d};    // Ctrl-]: the machine is turned off
 
@@ -57,6 +61,25 @@ int run(const Run& asked) {
         if (!directory) why.push_back(directory.error());
         else if (contexts) shares.push_back(shared_directory(share, asked.owner, *directory, contexts->runner()));
     }
+    Disks disks;
+    for (const auto& asked_disk : asked.disks) {
+        const bool kept_apart = !asked_disk.changes.empty();
+        auto file = os::file::open(asked_disk.path, {.write = asked_disk.write && !kept_apart});
+        if (!file) {
+            why.push_back(std::format("`{}`: {}", asked_disk.path, file.error().message()));
+            continue;
+        }
+        std::optional<os::file> changes;
+        if (kept_apart) {
+            auto opened = os::file::open(asked_disk.changes, {.write = true, .create = true});
+            if (!opened) {
+                why.push_back(std::format("`{}`: {}", asked_disk.changes, opened.error().message()));
+                continue;
+            }
+            changes = std::move(*opened);
+        }
+        if (const auto added = disks.add(asked_disk, std::move(*file), std::move(changes)); !added) why.push_back(added.error());
+    }
     if (!why.empty()) return refused(why);
 
     MachineSpec spec {.processors = asked.processors, .memory_bytes = asked.memory_bytes, .devices = {"console", "random"}};
@@ -66,6 +89,7 @@ int run(const Run& asked) {
     const bool network = asked.net.network();
     if (network) spec.devices.emplace_back("network");
     if (network && linux_kernel) spec.kernel.command_line = with_address(spec.kernel.command_line);
+    spec.devices.insert(spec.devices.end(), disks.size(), "block");
     spec.kernel.initial_files = !initial_files.empty();
     for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write, .steady = share.steady});
 
@@ -85,6 +109,7 @@ int run(const Run& asked) {
     std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
     for (const auto& share : shares) devices.push_back(share.get());
     devices.append_range(std::initializer_list<openhal::device::Device*>{&typed, random.get()});
+    disks.put(devices);
     if (card) devices.push_back(&card->device());
     auto machine = Machine::start(spec, {*kernel, initial_files},
                                   {.processors = processors->connection, .devices = std::move(devices), .serial = print});
@@ -113,10 +138,12 @@ int run(const Run& asked) {
     });
     const Ended ended = machine->wait();
     if (contexts) contexts->leave();    // a request a file system still holds does not keep the program
+    const auto lost = disks.close();
     raw.reset();
     if (ended.how != openhal::cpu::End::power_off)
         std::println(std::cerr, "mvm: the machine {}: {}", openhal::cpu::name_of(ended.how), ended.reason);
-    return status_of(ended.how);
+    for (const auto& disk : lost) std::println(std::cerr, "mvm: `{}` did not keep everything that was written", disk);
+    return lost.empty() ? status_of(ended.how) : status_of(openhal::cpu::End::fault);
 }
 
 }  // namespace luban::mvm::program

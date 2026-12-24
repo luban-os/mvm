@@ -7,6 +7,7 @@ export module luban.mvm.program.control;
 
 import std;
 import luban.mvm;
+import luban.mvm.program.disks;
 import luban.mvm.program.net;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
@@ -345,8 +346,9 @@ private:
     // The files of every shared directory are said to be `owner`'s (`<uid>:<gid>`; user and group 0 unless said).
     // `network` 1 gives it a network card whose every connection is asked of the other end (`Asking`).
     // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
-    // directory for each `share` field (`<name>[:ro|:steady]`), in their order, then a connection to a
-    // processors' provider when `provider` is 1.
+    // directory for each `share` field (`<name>[:ro|:steady]`), in their order, then for each `disks` field
+    // (`rw`, `ro` or `keep`) its file, and after that of a `keep` the file for changes; then a connection to
+    // a processors' provider when `provider` is 1.
     void start(std::uint32_t channel, const Fields& asked) {
         const bool files = asked.number("initial-files") == 1, given = asked.number("provider") == 1;
         std::vector<SharedDirectory> shared;
@@ -357,9 +359,19 @@ private:
             share.tag = text;
             shared.push_back(std::move(share));
         }
-        const auto handles = bus_.take(1u + files + shared.size() + given);
-        if (!handles) return bus_.error(channel, openbus::ErrorCode::malformed, std::array{std::string("the call did not bring its handles")});
+        std::vector<DiskAsked> wanted;
+        std::size_t disk_files = 0;
         std::vector<std::string> why;
+        for (const std::string_view mode : asked.all("disks")) {
+            DiskAsked disk{.path = std::format("disk {}", wanted.size() + 1), .write = mode != "ro"};
+            if (mode == "keep") disk.changes = std::format("the changes of disk {}", wanted.size() + 1);
+            else if (mode != "rw" && mode != "ro") why.push_back(std::format("`{}` is not a way to have a disk: rw, ro or keep", mode));
+            disk_files += mode == "keep" ? 2 : 1;
+            wanted.push_back(std::move(disk));
+        }
+        const std::size_t first_disk = 1u + files + shared.size();
+        const auto handles = bus_.take(first_disk + disk_files + given);
+        if (!handles) return bus_.error(channel, openbus::ErrorCode::malformed, std::array{std::string("the call did not bring its handles")});
         const auto read = [&](kal_handle handle) {
             auto bytes = handle.kind == kal::kind::file ? contents(os::file::adopt(handle.h))
                                                         : std::unexpected<std::string>("what was given is not a file");
@@ -395,6 +407,22 @@ private:
         }
         for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
         if (spec.devices.empty()) spec.devices = {"console", "random", "control"};
+        disks_.emplace();    // what a start that was refused had goes
+        std::size_t next_file = first_disk;
+        for (const auto& disk : wanted) {
+            const kal_handle file = (*handles)[next_file++];
+            const kal_handle changes = disk.changes.empty() ? kal_handle{} : (*handles)[next_file++];
+            if (file.kind != kal::kind::file || (!disk.changes.empty() && changes.kind != kal::kind::file)) {
+                why.push_back(std::format("what was given for {} is not a file", disk.path));
+                kal_close(file);
+                if (!disk.changes.empty()) kal_close(changes);
+                continue;
+            }
+            std::optional<os::file> kept;
+            if (!disk.changes.empty()) kept = os::file::adopt(changes.h);
+            if (const auto added = disks_->add(disk, os::file::adopt(file.h), std::move(kept)); !added) why.push_back(added.error());
+            else spec.devices.emplace_back("block");
+        }
         const bool network = asked.value("network") == "1" || asked.value("network") == "true";
         if (network && !std::ranges::contains(spec.devices, "network")) spec.devices.emplace_back("network");
         if (network && of_linux(spec.kernel.boot)) spec.kernel.command_line = with_address(spec.kernel.command_line);
@@ -413,6 +441,7 @@ private:
         std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
         for (const auto& share : shares_) devices.push_back(share.get());
         devices.append_range(std::initializer_list<openhal::device::Device*>{&console_, random_.get(), &control_in_});
+        disks_->put(devices);
         card_.reset();    // of a start that was refused
         if (network) {
             // The other end decides and opens everything, the gateway's own connections included.
@@ -428,7 +457,10 @@ private:
         machine_.emplace(std::move(*machine));
         bus_.reply(channel);
         runner_ = std::thread([this] {
-            const Ended ended = machine_->wait();
+            Ended ended = machine_->wait();
+            // Before it is told: whoever then reads a disk's file finds what was written.
+            for (const auto& disk : disks_->close())
+                ended = {openhal::cpu::End::fault, std::format("{} did not keep everything that was written", disk)};
             Fields envelope;
             envelope.add("path", "machine/ended").add("how", std::string(openhal::cpu::name_of(ended.how))).add("reason", ended.reason);
             std::string value(8, '\0');
@@ -452,6 +484,7 @@ private:
     std::optional<Processors>              processors_;
     std::optional<Contexts>                contexts_;    // shared directories are answered on them
     std::vector<std::unique_ptr<openhal::virtio::Share>> shares_;
+    std::optional<Disks>                   disks_;
     std::shared_ptr<Asking>                asking_;    // shared with the threads that connect
     std::optional<NetworkCard>             card_;
     std::optional<Machine>                 machine_;    // after its devices: it goes before them

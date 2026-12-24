@@ -50,7 +50,7 @@ UTest Options__WhatIsNotUnderstoodIsSaid{"Options.WhatIsNotUnderstoodIsSaid", ta
     expect(eq(why({"start"}), std::string("`start` is not something mvm does")));
     expect(eq(why({"run"}), std::string("`mvm run` needs `--kernel`")));
     expect(eq(why({"run", "--kernel"}), std::string("`--kernel` needs a value")));
-    expect(eq(why({"run", "--disk", "x"}), std::string("`mvm run` has no `--disk`")));
+    expect(eq(why({"run", "--drive", "x"}), std::string("`mvm run` has no `--drive`")));
     for (const std::string_view owner : {"1000", ":0", "1:", "a:b", "1:2:3"})
         expect(eq(why({"run", "--kernel", "k", "--owner", std::string(owner)}), std::format("`{}` is not <uid>:<gid>", owner)));
     expect(eq(why({"serve", "--kernel", "x"}), std::string("`mvm serve` has no `--kernel`")));
@@ -121,4 +121,17 @@ UTest Options__ThisComputersAddressesAreTold{"Options.ThisComputersAddressesAreT
     expect(address_is_own("127.0.0.1"));
     expect(!address_is_own("192.0.2.1"));    // of a block kept for documents
     expect(!address_is_own("not an address"));
+}};
+
+UTest Options__DisksAreSaidInTheirOrder{"Options.DisksAreSaidInTheirOrder", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
+    const auto command = said({"run", "--kernel", "k", "--disk", "system.img", "--disk", "C:\\data.img:ro", "--disk",
+                               "/srv/base.img:keep=/tmp/mine"});
+    expect(fatal(command.has_value())) << command.error_or("");
+    const auto& disks = std::get<Run>(*command).disks;
+    expect(fatal(disks.size() == 3u));
+    expect(disks[0].path == "system.img" && disks[0].write && disks[0].changes.empty());
+    expect(disks[1].path == "C:\\data.img" && !disks[1].write && disks[1].changes.empty());
+    expect(disks[2].path == "/srv/base.img" && disks[2].write && disks[2].changes == "/tmp/mine");
+    for (const std::string_view wrong : {"", ":ro", "x:keep=", ":keep=y"})
+        expect(eq(why({"run", "--kernel", "k", "--disk", std::string(wrong)}), std::format("`{}` is not <file>[:ro|:keep=<file>]", wrong)));
 }};
