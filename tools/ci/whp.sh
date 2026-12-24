@@ -17,7 +17,10 @@ kernel=$(bash tools/ci/linux.sh "$work/linux")
 curl -fsSL --retry 5 --retry-all-errors -o "$work/okrun.zip" \
   "https://github.com/openkal-org/openkal-image/releases/download/$okrun/okrun-$okrun-linux-x86_64.zip"
 echo "ade50eb2c93b9924f11735e3dc9eb57f608a7049bc88656d87e616cca72f1391  $work/okrun.zip" | sha256sum -c --quiet -
-unzip -qjo "$work/okrun.zip" '*/bin/okrun' -d "$work/loader"
+# Windows' own tar reads a zip; Git Bash, where this runs, has no unzip.
+mkdir "$work/loader"
+"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/okrun.zip")" -C "$(cygpath -w "$work/loader")" \
+  --strip-components=2 '*/bin/okrun'
 
 export MVM_E2E_PROVIDER=$(cygpath -w "$provider")
 export MVM_E2E_KERNEL=$(cygpath -w "$kernel")
