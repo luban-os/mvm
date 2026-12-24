@@ -35,8 +35,10 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 
 - Every file belongs to user and group 0, or to those `--owner <uid>:<gid>` names, for all the shares: a
   program inside that is not user 0 writes only what it owns.
-- A directory has mode 755; a file 755 when it is executable, else 644. No other permission bit crosses, in
-  either direction: a file only its owner reads outside is readable by every user inside.
+- A directory has mode 755; a file 755 when it is executable, else 644. On a volume that knows no right to
+  execute (a Windows host's), every regular file is 755, so that a program in it can be started. No other
+  permission bit crosses, in either direction: a file only its owner reads outside is readable by every user
+  inside.
 - Links are shown as links and resolved by the kernel inside, in its own tree. A hard link counts as one name.
 
 | Status | The machine |
