@@ -256,7 +256,8 @@ UTest Share__ACompilerOfThisSystemCompilesInIt{"Share.ACompilerOfThisSystemCompi
                                 << (nested ? ", on a processor that is a machine's" : "");
 }};
 
-UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfterAnother", tag{"share"}, clause{"MVM-SHARE-MANY"}, provider, a_linux, a_root, [] {
+// A machine within a machine, as a hosted runner's is, takes minutes for it.
+UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfterAnother", tag{"share"}, clause{"MVM-SHARE-MANY"}, timeout{std::chrono::minutes{10}}, provider, a_linux, a_root, [] {
     const Scratch scratch;
     const auto many = scratch.dir("many");
     for (int d = 0; d < 100; ++d) {
