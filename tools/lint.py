@@ -1,7 +1,6 @@
 """The rules of AGENTS.md, checked before the builds (python3 -I tools/lint.py).
 
-The file is the same in luban-os/xfs, luban-os/subos and luban-os/mvm; what differs is
-tools/allowed.txt.
+The file is the same in luban-os/xfs, subos, mvm and agentsys; what differs is tools/allowed.txt.
 
   layers     a module imports what allowed.txt lists and this repository's own modules, nothing else
   manifests  a package depends on what allowed.txt lists and on this repository's own packages
@@ -10,7 +9,7 @@ tools/allowed.txt.
              what can be done here, never what the system is called
   layout     a module is one .cppm: its interface, then `module :private;` and the rest. No implementation
              unit; before the fragment no unnamed namespace, no namespace-scope static, no using directive.
-             A README has at most 50 lines
+             A package has a README beside its mcpp.toml, tests excepted; a README has at most 50 lines
   privacy    nothing identifies a person; `privacy-ok: <why>` on a line that must
 
 --self-test breaks each rule once in a copy and expects to be told.
@@ -104,6 +103,8 @@ def check(root):
     packages = {".".join(filter(None, (p.get("namespace"), p.get("name"))))
                 for p in (m.get("package", {}) for m in manifests.values())}
     for f, manifest in manifests.items():
+        if "package" in manifest and "tests" not in f.relative_to(root).parts and f.parent / "README.md" not in tracked:
+            say("layout", f, 1, "a package without a README.md that says what it is")
         for table in dependency_tables(manifest):
             for name, value in dependencies(table):
                 path = value.get("path") if isinstance(value, dict) else None
@@ -137,6 +138,7 @@ def self_test(root):
         "layout": lambda r: (r / "src/broken.cpp").write_text("module luban.broken;\n"),
         "layout ": lambda r: (r / "src/broken.cppm").write_text("export module luban.broken;\nnamespace {\n}\n"),
         "layout  ": lambda r: (r / "broken/README.md").write_text("line\n" * 51),
+        "layout   ": lambda r: (r / "broken/mcpp.toml").write_text('[package]\nname = "broken"\n'),
         "privacy": lambda r: (r / "broken/notes.md").write_text("see /home/" + "somebody/notes\n"),
     }
     missed = []

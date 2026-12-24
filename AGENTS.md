@@ -31,7 +31,7 @@
   `tests/ledgers/` it meets with `clause{"ID"}`, works in a temporary directory of its own, and waits for
   events, not for time.
 - One image for each processor is built once and runs on Linux, macOS and Windows (`.github/workflows/ci.yml`).
-- `README.md` has at most 50 lines. `docs/` states what is implemented, in declarative sentences; what is
+- Each package has a `README.md` of at most 50 lines. `docs/` states what is implemented, in declarative sentences; what is
   planned is not in it.
 - Every change is a pull request; commits are `<type>: <description>`, English, without attribution lines.
   `python3 -I tools/lint.py` checks what can be checked; the file is the same in `xfs`, `subos` and `mvm`.
