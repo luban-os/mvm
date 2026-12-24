@@ -36,8 +36,9 @@ On Windows the job `whp` runs the images' cases with `openhal-cpu-whp` and the W
 case is skipped, but for those of shared directories that take `/` as the machine's root.
 
 `tools/ci/arm64.sh` starts a Linux for arm64: no hosted arm64 runner has KVM, so an emulated arm64 machine has
-it (`qemu-system-aarch64`), and runs `mvm`'s arm64 image in a Linux of its own, then the cases of the devices,
-of disks and of the network by hand. It needs nothing of the above, and CI runs it as the job `arm64`.
+it (`qemu-system-aarch64`), and runs `mvm`'s arm64 image in a Linux of its own, then three of the program's
+cases: a loader as the first program, disks, and the network by hand. The others, the devices' among them, run on
+x86_64 only. It needs nothing of the above, and CI runs it as the job `arm64`.
 
 `tools/try-on-a-mac.sh` is for a Mac with Apple silicon: it builds ohal's `openhal-cpu-hvf`, signs it and starts
 our Linux for arm64 with `mvm`, and says what held. CI runs it as the job `hvf`, where a hosted Mac, itself a
