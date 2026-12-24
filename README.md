@@ -7,8 +7,10 @@ A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. 
 [openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal): one
 image runs everywhere, and only the provider of the processors differs.
 
-> **Status: in development.** A Linux and a multiboot kernel start on x86_64 with KVM, with a console, a
-> random source and shared directories. There is no processors' provider yet for macOS or Windows.
+> **Status: in development.** Every change is run on x86_64 with KVM: a Linux and a multiboot kernel, shared
+> directories, disks, a network and, through the library, a screen, keys, a pointer and sound; on arm64 with
+> KVM, in an emulated machine. On Windows only the multiboot kernel starts yet. On macOS no machine has ever
+> been started (hosted Macs give none): `tools/try-on-a-mac.sh`. Our Linux has no sound driver.
 
 | Form | For |
 |---|---|
@@ -16,20 +18,21 @@ image runs everywhere, and only the provider of the processors differs.
 | `luban.mvm` | the library: a [machine in your own process](docs/library.md), for tests and tools |
 
 ```bash
-mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --share work=$PWD
+mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --share work=$PWD \
+        --disk root.img --net example.org:443
 ```
 
 Inside, `mount -t virtiofs work /mnt` shows the shared directory.
 
-The processors come from a provider, a small program built for its system:
-[ohal](https://github.com/luban-os/ohal)'s `openhal-cpu-kvm`, beside `mvm`, on `PATH`, or `--provider`.
+The processors come from a provider, a small program built for its system, from
+[ohal](https://github.com/luban-os/ohal): `openhal-cpu-kvm`, `openhal-cpu-whp` or `openhal-cpu-hvf`, beside
+`mvm`, on `PATH`, or `--provider`.
 
 ## What it is not
 
 - It does not imitate other processors: a kernel runs on the processor that is there.
 - It does not know environments, versions of files or agents.
-- It is not an environment. [subos](https://github.com/luban-os/subos) describes one, and a machine is what
-  supports it when another kernel is wanted.
+  [subos](https://github.com/luban-os/subos) describes an environment; a machine supports one that wants a kernel.
 
 ## Build and test
 
@@ -39,7 +42,7 @@ mcpp test --workspace                           # natively
 mcpp test --workspace --target x86_64-openkal   # the same tests as an ok image
 ```
 
-[With kernels](docs/build.md), on a Linux with `/dev/kvm`.
+[With kernels](docs/build.md): on a Linux with `/dev/kvm`, on Windows, on arm64 and on a Mac.
 
 ## License
 

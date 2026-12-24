@@ -41,9 +41,20 @@ and xfs's service so. A machine that goes detaches its devices: a completion tha
 
 Every other device is one too: the caller makes it, puts it in `Parts::devices` and names it in
 `MachineSpec::devices`, once for each. Those of one name are placed in the order they are given, which is the
-order a Linux numbers them: the first `block` is `vda`, the first `input` its first event device. openhal's
-names are `console`, `random`, `control`, `block`, `network`, `gpu`, `input` and `sound`; `refusals` says which
-are asked for and not brought.
+order a Linux numbers them: the first `block` is `vda`, the first `input` its first event device. `refusals`
+says which are asked for and not brought. The devices, from openhal's implementations in ohal:
+
+| Name | Device (`openhal::virtio::`) | The caller gives it | A Linux sees |
+|---|---|---|---|
+| `console` | `Console` | where the output goes; what is typed, by `input` | `/dev/hvc0` |
+| `random` | `Random` | a source of bytes | `/dev/hwrng` |
+| `control` | `Control` | the port's name, and where its bytes go | `/dev/virtio-ports/<name>` |
+| `share` | `Share`, one for each of `MachineSpec::shares` | a file service | virtio-fs, by its tag |
+| `block` | `Block` | a disk: `openhal::disk::Raw`, `Overlay`, or one's own | `/dev/vda`, `vdb`, ... |
+| `network` | `Net` | what takes a frame: `openhal::net::user::Network` behind it | `eth0` |
+| `gpu` | `Gpu` | a size, and what takes the picture and the pointer | `/dev/dri/card0` |
+| `input` | `Input`, a keyboard, a pointer or a touch screen | reports, by `give` | `/dev/input/event<n>` |
+| `sound` | `Sound` | what plays and records, by `play` and `record` | a sound card |
 
 A screen is `openhal::virtio::Gpu`, made with its size and a function that is given the picture:
 

@@ -2,9 +2,12 @@
 # A Linux for arm64, started by mvm with KVM. No hosted arm64 runner has KVM: an emulated arm64 machine (QEMU,
 # with EL2 and a GICv3) runs a Linux that has it, in it mvm's arm64 image under okrun, with ohal's provider, and
 # in mvm a second Linux. That one says how many processors it has and the date, reads the random source, reads
-# and writes the shared directory and powers its machine off. Needs mcpp, qemu-system-aarch64, cpio, curl, unzip
-# and python3. What is downloaded is kept in $MVM_ARM64_DOWNLOADS where that is set, and checked each time;
-# $MVM_OHAL is a tree of ohal to take the provider from, instead of the commit apps/mvm/mcpp.toml names.
+# and writes the shared directory and powers its machine off. Then the program's cases with a Linux of ours run
+# there, those that need no program of x86_64 and move little, for emulation within emulation is slow: a
+# screen, keys, a pointer and sound, disks, and the network by hand. Needs mcpp, qemu-system-aarch64, cpio,
+# curl, unzip and python3. What is downloaded is kept in $MVM_ARM64_DOWNLOADS where that is set, and checked
+# each time; $MVM_OHAL is a tree of ohal to take the provider from, instead of the commit apps/mvm/mcpp.toml
+# names.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 alpine=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64
@@ -39,7 +42,10 @@ if [ -z "${MVM_OHAL:-}" ]; then
 fi
 (cd "$MVM_OHAL" && mcpp build -p cpu-kvm --target aarch64-linux-musl)
 mcpp build -p apps/mvm --target aarch64-openkal
-cp "$(built "$MVM_OHAL/target/aarch64-linux-musl" openhal-cpu-kvm)" "$(built target/aarch64-openkal mvm.oke)" "$work/outer/mvm/"
+mcpp test --no-run -p apps/mvm --target aarch64-openkal
+cp "$(built "$MVM_OHAL/target/aarch64-linux-musl" openhal-cpu-kvm)" "$(built target/aarch64-openkal mvm.oke)" \
+  "$(built target/aarch64-openkal e2e.oke)" "$work/outer/mvm/"
+cp "$(bash tools/ci/linux.sh "$work/virt" aarch64)" "$work/outer/mvm/virt"
 unzip -qjo "$downloads/okrun-$okrun.zip" '*/bin/okrun' -d "$work/outer/mvm"
 
 # The kernel in the file for a firmware, as an arm64 kernel is started: a header names where its gzip lies.
@@ -64,16 +70,22 @@ HOME=/tmp /mvm/okrun /mvm/mvm.oke run --kernel /mvm/Image --initrd /mvm/inner.cp
 echo "MVM-ARM64-STATUS $?"
 away=$(($(date +%s) - $(cat /tmp/work/date)))
 [ "$away" -ge 0 ] && [ "$away" -le 120 ] && echo "MVM-ARM64-DATE right"
+ifconfig lo up
+grep -q localhost /etc/hosts 2> /dev/null || echo "127.0.0.1 localhost" >> /etc/hosts
+HOME=/tmp MCPP_BIN_MVM=/mvm/mvm.oke MVM_E2E_PROVIDER=/mvm/openhal-cpu-kvm MVM_E2E_KERNEL=/mvm/virt MVM_E2E_OKRUN=/mvm/okrun \
+  MVM_E2E_IMAGE=/mvm/e2e.oke /mvm/okrun /mvm/e2e.oke Program.ALinuxFindsAScreenKeysAPointerAndSound \
+  Program.ALinuxsDisksAreFilesHere Program.ALinuxByHandReachesWhatWasSaid
+echo "MVM-ARM64-CASES $?"
 poweroff -f
 INIT
 chmod +x "$work/outer/init"
 (cd "$work/outer" && find . | cpio -o -H newc --quiet | gzip -1) > "$work/outer.gz"
 
-timeout 900 "${QEMU:-qemu-system-aarch64}" -M virt,virtualization=on,gic-version=3 -cpu max,pauth-impdef=on -smp 2 -m 2G \
+timeout 900 "${QEMU:-qemu-system-aarch64}" -M virt,virtualization=on,gic-version=3 -cpu max,pauth-impdef=on -smp 2 -m 4G \
   -nographic -no-reboot -kernel "$downloads/vmlinuz-virt" -initrd "$work/outer.gz" \
   -append "console=ttyAMA0 rdinit=/init panic=-1 quiet" < /dev/null | tr -d '\r' | tee "$work/console"
 
-for line in '^inner: aarch64, 2 processors, random [0-9a-f ]*$' '^said outside$' '^MVM-ARM64-STATUS 0$' '^MVM-ARM64-DATE right$'; do
+for line in '^inner: aarch64, 2 processors, random [0-9a-f ]*$' '^said outside$' '^MVM-ARM64-STATUS 0$' '^MVM-ARM64-DATE right$' '^3 passed, 0 failed, 0 skipped$' '^MVM-ARM64-CASES 0$'; do
   grep -q "$line" "$work/console" || { echo "arm64: nothing said \`$line\`" >&2; exit 1; }
 done
 echo "arm64: PASS"
