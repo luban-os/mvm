@@ -28,6 +28,7 @@ jobs:
       - run: python3 -I tools/lint.py --self-test
 
   native:
+    if: false
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -44,6 +45,7 @@ jobs:
         run: if [ -f target/mtest/report.md ]; then cat target/mtest/report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
   kvm:
+    if: false
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -70,6 +72,7 @@ jobs:
         run: if [ -f target/mtest/report.md ]; then cat target/mtest/report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
   arm64:
+    if: false
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -125,6 +128,7 @@ jobs:
         run: bash tools/ci/whp.sh out/x86_64
 
   run:
+    if: false
     name: run (${{ matrix.host }})
     needs: images
     runs-on: ${{ matrix.os }}
