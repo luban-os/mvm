@@ -19,8 +19,8 @@ mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --sh
 | `mvm` | the program: one machine, one process, run by hand or told over openbus |
 | `luban.mvm` | the library: a machine in your own process, for tests and tools |
 
-The processors come from a provider, a small program for its system from [ohal](https://github.com/luban-os/ohal):
-`openhal-cpu-kvm`, `openhal-cpu-whp` or `openhal-cpu-hvf`, beside `mvm`, on `PATH`, or named by `--provider`.
+The processors come from a provider, `openhal-cpu` of [ohal](https://github.com/luban-os/ohal), a small program built for
+its system, beside `mvm`, on `PATH`, or named by `--provider`.
 
 ## What it is not
 

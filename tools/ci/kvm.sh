@@ -7,7 +7,7 @@ set -euo pipefail
 work="$(mktemp -d)"
 
 bash tools/ci/ohal.sh "$work/ohal"
-(cd "$work/ohal" && mcpp build -p cpu-kvm)
+(cd "$work/ohal" && mcpp build -p cpu)
 
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 bash tools/ci/openarch.sh "$work/switch"
@@ -24,7 +24,7 @@ found() {   # what, directory, find's expression
   echo "$file"
 }
 {
-  echo "MVM_E2E_PROVIDER=$(found provider "$work/ohal/target" -type f -name openhal-cpu-kvm -path '*/bin/*')"
+  echo "MVM_E2E_PROVIDER=$(found provider "$work/ohal/target" -type f -name openhal-cpu -path '*/bin/*')"
   echo "MVM_E2E_KERNEL=$kernel"
   echo "MVM_E2E_OPENARCH=$work/switch"
   echo "MVM_E2E_OKRUN=$(found okrun "$okrun" -type f -path '*/bin/okrun')"

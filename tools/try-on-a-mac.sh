@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a person runs on a Mac with Apple silicon and macOS 15 or later to see mvm start a Linux with
-# Hypervisor.framework: builds openhal-cpu-hvf from ohal at the commit apps/mvm/mcpp.toml names and signs it,
+# Hypervisor.framework: builds openhal-cpu from ohal at the commit apps/mvm/mcpp.toml names and signs it,
 # builds mvm, fetches our arm64 linux-kernel-virt and a small userland, starts them and prints what held. Needs
 # mcpp, git, curl and cpio.
 # Status: 0 everything held; 3 this Mac gives no virtual machine (what the provider said is printed); 1 not.
@@ -12,12 +12,12 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{bin,share,linux}
 
 bash tools/ci/ohal.sh "$work/ohal"
-(cd "$work/ohal" && mcpp build -p cpu-hvf)
+(cd "$work/ohal" && mcpp build -p cpu)
 mcpp build -p apps/mvm
 newest() { ls -t $(find "$1" -type f -name "$2" -path '*/bin/*') | head -n 1; }
 cp "$(newest target mvm)" "$work/bin/mvm"
-cp "$(newest "$work/ohal/target" openhal-cpu-hvf)" "$work/bin/"    # beside mvm, where mvm finds it
-bash "$work/ohal/tools/sign-macos.sh" "$work/bin/openhal-cpu-hvf"
+cp "$(newest "$work/ohal/target" openhal-cpu)" "$work/bin/"    # beside mvm, where mvm finds it
+bash "$work/ohal/tools/sign-macos.sh" "$work/bin/openhal-cpu"
 
 kernel=$(bash tools/ci/linux.sh "$work/linux" aarch64)
 curl -fsSL --retry 5 --retry-all-errors -o "$work/rootfs.tar.gz" \

@@ -33,7 +33,7 @@ is one portable program over [openkal](https://github.com/openkal-org/openkal).
                                              │
         openhal's contracts (cpu, device)  ·  openkal (connection, event, file, map, stream)
                                              :  one message connection, shared memory, events
-        openhal-cpu-kvm · openhal-cpu-hvf · openhal-cpu-whp   (ohal; a process of its own)
+        openhal-cpu, over KVM, Hypervisor.framework or WHP    (ohal; a process of its own)
 ```
 
 | Part | What it answers | Uses |

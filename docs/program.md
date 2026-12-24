@@ -56,8 +56,8 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 | 5 | was turned off from outside |
 | 6 | failed: the processors, their provider or a disk |
 
-The provider is `--provider`, else the one `MVM_PROVIDER` names, else this system's beside `mvm` or on `PATH`:
-`openhal-cpu-kvm` on Linux, `openhal-cpu-hvf` on macOS, `openhal-cpu-whp` on Windows. It ends with `mvm`.
+The provider is `--provider`, else the one `MVM_PROVIDER` names, else `openhal-cpu` beside `mvm` or on `PATH`. It ends
+with `mvm`.
 
 ## Disks
 

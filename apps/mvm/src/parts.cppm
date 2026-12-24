@@ -28,8 +28,7 @@ struct Processors {
     mcpplibs::os::process::process program;
     std::uintptr_t                 connection { 0 };
 };
-// `named`, or the one MVM_PROVIDER names, or the one there is for this system -- `openhal-cpu-kvm`,
-// `openhal-cpu-hvf` or `openhal-cpu-whp` -- beside this program or on PATH.
+// `named`, or the one MVM_PROVIDER names, or `openhal-cpu` beside this program or on PATH.
 std::expected<Processors, std::string> start_processors(const std::string& named);
 
 // A device that is given bytes from outside. What it has no room for waits here; the guest reading
@@ -105,9 +104,8 @@ std::expected<std::vector<std::byte>, std::string> contents(const std::string& p
 
 namespace {
 
-// Which system this is does not show here: a package holds the provider that runs where it is installed.
 std::filesystem::path provider_here() {
-    constexpr std::array<std::string_view, 4> kNames {"openhal-cpu-kvm", "openhal-cpu-hvf", "openhal-cpu-whp.exe", "openhal-cpu-whp"};
+    constexpr std::array<std::string_view, 2> kNames {"openhal-cpu", "openhal-cpu.exe"};
     std::error_code ignored;
     if (const auto image = os::env::image())
         for (const auto name : kNames)
@@ -124,7 +122,7 @@ std::expected<Processors, std::string> start_processors(const std::string& named
     if (program.empty())
         if (const auto* set = std::getenv("MVM_PROVIDER")) program = set;
     if (program.empty()) program = provider_here();
-    if (program.empty()) return std::unexpected("no processors' provider: none of openhal-cpu-kvm, openhal-cpu-hvf and openhal-cpu-whp is beside mvm or on PATH");
+    if (program.empty()) return std::unexpected("no processors' provider: openhal-cpu is neither beside mvm nor on PATH");
     kal_conn mine {}, theirs {};
     if (kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) != kal_ok)
         return std::unexpected("no connection can be made for the processors' provider");

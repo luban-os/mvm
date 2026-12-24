@@ -40,10 +40,10 @@ if [ -z "${MVM_OHAL:-}" ]; then
   MVM_OHAL="$work/ohal"
   bash tools/ci/ohal.sh "$MVM_OHAL"
 fi
-(cd "$MVM_OHAL" && mcpp build -p cpu-kvm --target aarch64-linux-musl)
+(cd "$MVM_OHAL" && mcpp build -p cpu --target aarch64-linux-musl)
 mcpp build -p apps/mvm --target aarch64-openkal
 mcpp test --no-run -p apps/mvm --target aarch64-openkal
-cp "$(built "$MVM_OHAL/target/aarch64-linux-musl" openhal-cpu-kvm)" "$(built target/aarch64-openkal mvm.oke)" \
+cp "$(built "$MVM_OHAL/target/aarch64-linux-musl" openhal-cpu)" "$(built target/aarch64-openkal mvm.oke)" \
   "$(built target/aarch64-openkal e2e.oke)" "$work/outer/mvm/"
 cp "$(bash tools/ci/linux.sh "$work/virt" aarch64)" "$work/outer/mvm/virt"
 unzip -qjo "$downloads/okrun-$okrun.zip" '*/bin/okrun' -d "$work/outer/mvm"
@@ -65,14 +65,14 @@ cat > "$work/outer/init" <<'INIT'
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mount -t tmpfs tmp /tmp
 mkdir /tmp/work; echo "said outside" > /tmp/work/said
 cd /tmp
-HOME=/tmp /mvm/okrun /mvm/mvm.oke run --kernel /mvm/Image --initrd /mvm/inner.cpio --provider /mvm/openhal-cpu-kvm \
+HOME=/tmp /mvm/okrun /mvm/mvm.oke run --kernel /mvm/Image --initrd /mvm/inner.cpio --provider /mvm/openhal-cpu \
   --processors 2 --share work=/tmp/work --append "console=hvc0 quiet panic=-1"
 echo "MVM-ARM64-STATUS $?"
 away=$(($(date +%s) - $(cat /tmp/work/date)))
 [ "$away" -ge 0 ] && [ "$away" -le 120 ] && echo "MVM-ARM64-DATE right"
 ifconfig lo up
 grep -q localhost /etc/hosts 2> /dev/null || echo "127.0.0.1 localhost" >> /etc/hosts
-HOME=/tmp MCPP_BIN_MVM=/mvm/mvm.oke MVM_E2E_PROVIDER=/mvm/openhal-cpu-kvm MVM_E2E_KERNEL=/mvm/virt MVM_E2E_OKRUN=/mvm/okrun \
+HOME=/tmp MCPP_BIN_MVM=/mvm/mvm.oke MVM_E2E_PROVIDER=/mvm/openhal-cpu MVM_E2E_KERNEL=/mvm/virt MVM_E2E_OKRUN=/mvm/okrun \
   MVM_E2E_IMAGE=/mvm/e2e.oke /mvm/okrun /mvm/e2e.oke Program.ALinuxsFirstProgramIsTheLoader \
   Program.ALinuxsDisksAreFilesHere Program.ALinuxByHandReachesWhatWasSaid
 echo "MVM-ARM64-CASES $?"

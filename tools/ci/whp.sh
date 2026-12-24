@@ -10,9 +10,9 @@ work=$(mktemp -d)
 okrun=$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)
 
 bash tools/ci/ohal.sh "$work/ohal"
-(cd "$work/ohal" && mcpp build -p cpu-whp)
-provider=$(find "$work/ohal/target" -type f -name openhal-cpu-whp.exe -path '*/bin/*' | head -n 1)
-[ -n "$provider" ] || { echo "::error::openhal-cpu-whp was not built"; exit 1; }
+(cd "$work/ohal" && mcpp build -p cpu)
+provider=$(find "$work/ohal/target" -type f -name openhal-cpu.exe -path '*/bin/*' | head -n 1)
+[ -n "$provider" ] || { echo "::error::openhal-cpu was not built"; exit 1; }
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 curl -fsSL --retry 5 --retry-all-errors -o "$work/okrun.zip" \
   "https://github.com/openkal-org/openkal-image/releases/download/$okrun/okrun-$okrun-linux-x86_64.zip"
