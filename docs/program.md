@@ -123,7 +123,7 @@ node, which then offers:
 
 | Path | Kind | |
 |---|---|---|
-| `machine/start` | call | makes and runs the machine; answered with a reply, or an error with every `reason` |
+| `machine/start` | call | makes and runs the machine; answered with a reply, or an error with every `reason`, after which nothing that was started for it is left |
 | `machine/pause`, `resume`, `power-off` | call | the reply to `pause` comes when no processor runs |
 | `machine/console` | stream | what the kernel writes; kept (the last 1 MiB) until the stream is open |
 | `machine/control` | stream | the bytes of the guest's port `/dev/virtio-ports/org.openhal.control`, both ways |

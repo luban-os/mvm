@@ -194,6 +194,20 @@ std::vector<std::byte> multiboot_kernel() {
     return image;
 }
 
+// How many programs `parent` started and has not waited for, by Linux' /proc.
+std::size_t started_by(std::uint64_t parent) {
+    std::size_t count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc")) {
+        std::ifstream in(entry.path() / "stat");
+        std::string line, state;
+        std::getline(in, line);
+        std::istringstream after(line.substr(line.rfind(')') + 1));    // the name before it may hold anything
+        std::uint64_t by = 0;
+        if (after >> state >> by && by == parent) ++count;
+    }
+    return count;
+}
+
 std::string reason_of(const std::optional<Frame>& f) {
     if (!f) return "no answer";
     if (!f->is(Kind::error)) return std::string(openbus::name_of(f->known()));
@@ -822,6 +836,25 @@ UTest Program__ItIsToldWhatToDoOverOpenbus{"Program.ItIsToldWhatToDoOverOpenbus"
     expect(eq(status->code, 5));
     for (const std::string_view path : {"machine/start", "machine/control", "machine/ended"})
         expect(std::ranges::contains(router.offered, path)) << path;
+}};
+
+UTest Program__ARefusedStartLeavesNoProvider{"Program.ARefusedStartLeavesNoProvider", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    const std::string provider {"/bin/true"};    // a program that ends at once is a provider that says nothing
+    if (!std::filesystem::exists("/proc/self/stat") || !std::filesystem::exists(provider))
+        skip("what a program started is read from Linux' /proc");
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    Router router{{"serve", "--provider", provider}};
+    router.welcome();
+    std::uint32_t channel = 0;
+    for (const std::string owner : {"nobody", "0:0", "nobody", "0:0"}) {    // refused by what is asked, and by the provider
+        std::array<kal_handle, 1> handles {kal_handle{kal::kind::file, kernel.handle()}};
+        router.call(++channel, "machine/start", Fields{{"owner", owner}}, handles);
+        const auto why = reason_of(router.await(Kind::reply, channel));
+        expect(why.starts_with("denied: ")) << why;
+        expect(eq(why.contains("is not <uid>:<gid>"), owner == "nobody")) << why;
+        expect(eq(started_by(router.program.id()), std::size_t{0})) << "after refusal " << channel;
+    }
 }};
 
 UTest Program__WhatCannotBeRunIsSaid{"Program.WhatCannotBeRunIsSaid", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {

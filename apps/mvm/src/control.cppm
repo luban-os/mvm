@@ -436,9 +436,13 @@ private:
             processors = started->connection;
             processors_ = std::move(*started);
         } else why.push_back(started.error());
+        const auto refuse = [&](std::span<const std::string> reasons) {
+            processors_.reset();    // the provider started for it is ended, and waited for
+            bus_.error(channel, openbus::ErrorCode::denied, reasons);
+        };
         if (!why.empty()) {
             if (processors) kal_close(kal_handle{kal::kind::conn, processors});
-            return bus_.error(channel, openbus::ErrorCode::denied, why);
+            return refuse(why);
         }
 
         std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
@@ -456,7 +460,7 @@ private:
         auto machine = Machine::start(spec, {kernel, initial_files},
                                       {.processors = processors, .devices = std::move(devices),
                                        .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
-        if (!machine) return bus_.error(channel, openbus::ErrorCode::denied, machine.error());
+        if (!machine) return refuse(machine.error());
         machine_.emplace(std::move(*machine));
         bus_.reply(channel);
         runner_ = std::thread([this] {
