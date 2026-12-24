@@ -35,8 +35,7 @@ built() {
 }
 if [ -z "${MVM_OHAL:-}" ]; then
   MVM_OHAL="$work/ohal"
-  git clone -q https://github.com/luban-os/ohal.git "$MVM_OHAL"
-  git -C "$MVM_OHAL" checkout -q "$(sed -n 's/^openhal\.virtio *=.*rev *= *"\([0-9a-f]*\)".*/\1/p' apps/mvm/mcpp.toml)"
+  bash tools/ci/ohal.sh "$MVM_OHAL"
 fi
 (cd "$MVM_OHAL" && mcpp build -p cpu-kvm --target aarch64-linux-musl)
 mcpp build -p apps/mvm --target aarch64-openkal

@@ -1,4 +1,4 @@
-// Directories shared with a Linux by `mvm run`, with KVM (MVM_E2E_PROVIDER, MVM_E2E_KERNEL): the guest's
+// Directories shared with a Linux by `mvm run`, with processors (MVM_E2E_PROVIDER, MVM_E2E_KERNEL): the guest's
 // root is this system's `/`, read-only and steady, and its first program is a script of the case's own,
 // run by this system's shell. What the guest must find or do is said by the same commands outside.
 import std;

@@ -1,5 +1,5 @@
-// luban.mvm on the processor that is there: the processors' provider is a program of openhal's, given by
-// MVM_E2E_PROVIDER, and the kernels are files given by MVM_E2E_KERNEL (a Linux for x86_64) and
+// luban.mvm on the processor that is there, with KVM or the Windows Hypervisor Platform: the processors'
+// provider is a program of openhal's, given by MVM_E2E_PROVIDER, and the kernels are files given by MVM_E2E_KERNEL (a Linux for x86_64) and
 // MVM_E2E_OPENARCH (openarch's sample `examples/switch`, built for x86_64-none-elf). A case whose words
 // this machine lacks is skipped and says which. The Linux's first program is made here: it says a line
 // to the kernel's log and powers the machine off.
@@ -173,6 +173,11 @@ UTest Kvm__ALinuxStartsItsFirstProgramAndPowersOff{"Kvm.ALinuxStartsItsFirstProg
     expect(ran.serial.contains("2 CPUs")) << last_lines(ran.serial);
     expect(eq(ran.usage.device_accesses, 0u));
     std::println("first program after {:.0f} ms ({} port accesses), ended after {:.0f} ms", ran.marker_ms, ran.at_marker.port_accesses, ran.ms);
+    // What the kernel says of its clocks: how it calibrates them differs between processors' providers.
+    for (const auto line : std::views::split(std::string_view(ran.serial), '\n'))
+        if (const std::string_view said{line.begin(), line.end()};
+            said.contains("tsc") || said.contains("TSC") || said.contains("APIC timer") || said.contains("lpj="))
+            std::println("    {}", said);
 }};
 
 UTest Kvm__OpenarchsSampleKernelRuns{"Kvm.OpenarchsSampleKernelRuns", tag{"kvm"}, clause{"MVM-KVM-MULTIBOOT"}, provider, a_sample, [] {

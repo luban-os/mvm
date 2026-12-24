@@ -1,5 +1,5 @@
 // mvm the program: told what to do over openbus, the test being the router; and run by hand. A pretended
-// provider shows the conversation on every system. With KVM (MVM_E2E_PROVIDER, MVM_E2E_KERNEL as for the
+// provider shows the conversation on every system. With processors (MVM_E2E_PROVIDER, MVM_E2E_KERNEL as for the
 // library's cases) a Linux is run by hand, its console typed at; and one whose initial files are the loader
 // alone (MVM_E2E_OKRUN, a static okrun of this system) runs this test image (MVM_E2E_IMAGE, built for
 // x86_64-openkal) as its first program.

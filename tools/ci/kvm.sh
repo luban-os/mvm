@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
 # What the cases with KVM need, on a Linux runner: the processors' provider, built from ohal at the commit
-# the program's manifest names; a Linux, from xlings; openarch's sample kernel; a static okrun (the one
+# the program's manifest names; a Linux (linux.sh); openarch's sample kernel; a static okrun (the one
 # tools.sh installed) and this program's test image, for the Linux whose first program is the loader. Says
 # where each is in GITHUB_ENV.
 set -euo pipefail
 work="$(mktemp -d)"
-kernel=6.12.112-r3 openarch=0.9.0
 
-rev=$(sed -n 's/^openhal\.virtio *=.*rev *= *"\([0-9a-f]*\)".*/\1/p' apps/mvm/mcpp.toml)
-git clone -q https://github.com/luban-os/ohal.git "$work/ohal"
-git -C "$work/ohal" checkout -q "$rev"
+bash tools/ci/ohal.sh "$work/ohal"
 (cd "$work/ohal" && mcpp build -p cpu-kvm)
 
-xlings install -y "linux-kernel-virt@$kernel"
-
-git clone -q --depth 1 --branch "$openarch" https://github.com/openlifa/openarch.git "$work/openarch"
-(cd "$work/openarch/examples/switch" && mcpp build --target x86_64-none-elf)
+kernel=$(bash tools/ci/linux.sh "$work/linux")
+bash tools/ci/openarch.sh "$work/switch"
 
 # The program itself, not the entry on PATH that starts it: it is the whole of a machine's initial files.
 okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)"
@@ -30,8 +25,8 @@ found() {   # what, directory, find's expression
 }
 {
   echo "MVM_E2E_PROVIDER=$(found provider "$work/ohal/target" -type f -name openhal-cpu-kvm -path '*/bin/*')"
-  echo "MVM_E2E_KERNEL=$(found kernel "$HOME/.xlings/data/xpkgs/xim-x-linux-kernel-virt/$kernel" -type f -name vmlinuz)"
-  echo "MVM_E2E_OPENARCH=$(found "openarch's kernel" "$work/openarch" -type f -path '*/bin/*' -name switch)"
+  echo "MVM_E2E_KERNEL=$kernel"
+  echo "MVM_E2E_OPENARCH=$work/switch"
   echo "MVM_E2E_OKRUN=$(found okrun "$okrun" -type f -path '*/bin/okrun')"
   echo "MVM_E2E_IMAGE=$(found "test image" "$PWD/target/x86_64-openkal" -type f -path '*/bin/mvm-program/e2e.oke')"
   echo "MTEST_HOST=linux-kvm"

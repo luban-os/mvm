@@ -15,11 +15,11 @@ python3 -I tools/lint.py --self-test
 
 ## With kernels
 
-Cases that need the processor itself are skipped, saying what is missing. They are met on a Linux with
-`/dev/kvm`:
+Cases that need the processor itself are skipped, saying what is missing. They are met where there is a
+processors' provider and `MVM_E2E_PROVIDER` names it, on a Linux with `/dev/kvm` so:
 
 ```bash
-export MVM_E2E_PROVIDER=…/openhal-cpu-kvm       # ohal: mcpp build -p openhal-cpu-kvm
+export MVM_E2E_PROVIDER=…/openhal-cpu-kvm       # ohal: mcpp build -p cpu-kvm
 export MVM_E2E_KERNEL=…/vmlinuz                 # a Linux for x86_64 with virtio-mmio and virtio-console
 export MVM_E2E_OPENARCH=…/switch                # openarch: examples/switch, --target x86_64-none-elf
 export MVM_E2E_OKRUN=…/bin/okrun                # a static okrun over openkal-linux 0.28.7 or later
@@ -30,6 +30,10 @@ MTEST_HOST=linux-kvm mtest run --set full && MTEST_HOST=linux-kvm mtest gate --s
 The first program of the Linux cases is made by the test; no initramfs is needed. The cases of shared
 directories give the machine this system's `/` as its root, read-only, and run its shell and its `gcc`
 inside. CI runs them on `ubuntu-24.04` (the job `kvm`, with `tools/ci/kvm.sh`) and fails when one is skipped.
+
+On Windows the job `whp` runs the images' cases with `openhal-cpu-whp` and the Windows Hypervisor Platform
+(`tools/ci/whp.sh`): the same Linux, and the same static `okrun` of Linux as its first program. It fails when a
+case is skipped, but for those of shared directories that take `/` as the machine's root.
 
 `tools/ci/arm64.sh` starts a Linux for arm64: no hosted arm64 runner has KVM, so an emulated arm64 machine has
 it (`qemu-system-aarch64`), and runs `mvm`'s arm64 image in a Linux of its own. It needs nothing of the above,
