@@ -35,3 +35,7 @@ MVM-SHARE-MANY
 
 # a Linux that is paused runs nothing until it is resumed, and is turned off from outside
 MVM-LINUX-PAUSE
+
+# with KVM, a Linux reaches by name what whoever started it opens for it, or what `--net` said, and nothing else:
+# ten connections at once, 200 MiB through one with its digest
+MVM-LINUX-NETWORK

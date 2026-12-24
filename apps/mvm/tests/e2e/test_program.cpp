@@ -15,6 +15,7 @@ import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
 import openkal.conn;
+import openkal.datagram;
 import openkal.fs;
 import openkal.map;
 import openkal.process;
@@ -405,6 +406,240 @@ child first_guest{"first-guest", [](std::vector<std::string>) {
     return 7;
 }};
 
+std::vector<std::byte> whole(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    const auto view = std::as_bytes(std::span(bytes));
+    return {view.begin(), view.end()};
+}
+
+// ── what the network cases fetch, and how ────────────────────────────
+
+constexpr std::size_t kDownload = 200u << 20;    // the bytes of `/large`, in blocks of kBlock
+constexpr std::size_t kBlock = 1u << 20;
+
+// FNV-1a over 64-bit words, the last one filled with zeroes: enough to tell that bytes arrived as sent.
+struct Digest {
+    std::uint64_t value{14695981039346656037ull}, word{0};
+    std::size_t   size{0};
+    void add(std::span<const std::byte> bytes) {
+        std::size_t i = 0;
+        for (; i < bytes.size() && (size % 8 || bytes.size() - i < 8); ++i) put_byte(bytes[i]);
+        for (; bytes.size() - i >= 8; i += 8, size += 8) {
+            std::uint64_t whole = 0;
+            std::memcpy(&whole, bytes.data() + i, 8);
+            mix(whole);
+        }
+        for (; i < bytes.size(); ++i) put_byte(bytes[i]);
+    }
+    std::uint64_t finished() const { return size % 8 ? (value ^ word) * 1099511628211ull : value; }
+
+private:
+    void mix(std::uint64_t whole) { value = (value ^ whole) * 1099511628211ull; }
+    void put_byte(std::byte b) {
+        word |= std::to_integer<std::uint64_t>(b) << (8 * (size % 8));
+        if (++size % 8 == 0) mix(std::exchange(word, 0));
+    }
+};
+
+// The block of `/large` that starts `at` bytes into it.
+std::vector<std::byte> block_of(std::size_t at) {
+    std::vector<std::byte> block(kBlock);
+    for (std::size_t i = 0; i < kBlock; i += 8) {
+        const std::uint64_t word = (at + i) / 8 * 0x9e3779b97f4a7c15ull;
+        std::memcpy(block.data() + i, &word, 8);
+    }
+    return block;
+}
+
+kal_endpoint endpoint_of(std::string_view address, std::uint16_t port) {
+    kal_endpoint e{};
+    e.addr_len = 4;
+    e.port = port;
+    int i = 0;
+    for (const auto part : std::views::split(address, '.'))
+        if (i < 4) std::from_chars(part.data(), part.data() + part.size(), e.addr[i++]);
+    return e;
+}
+
+void send_all(kal_conn connection, std::span<const std::byte> bytes) {
+    while (!bytes.empty()) {
+        const auto sent = kal_stream_write(kal::conn::stream_of(connection), bytes.data(), bytes.size());
+        if (sent <= 0) return;
+        bytes = bytes.subspan(static_cast<std::size_t>(sent));
+    }
+}
+
+void send_all(kal_conn connection, std::string_view text) { send_all(connection, std::as_bytes(std::span(text))); }
+
+// One request answered and the connection closed: `/large` is kDownload bytes, any other path a line that says it.
+// The path asked for.
+std::string answer_one(kal_conn connection) {
+    std::string request;
+    std::array<char, 1024> part;
+    while (!request.contains("\r\n\r\n")) {
+        const auto got = kal_stream_read(kal::conn::stream_of(connection), part.data(), part.size());
+        if (got <= 0) break;
+        request.append(part.data(), static_cast<std::size_t>(got));
+    }
+    const auto from = request.find(' '), to = request.find(' ', from + 1);
+    const std::string path = to == std::string::npos ? std::string() : request.substr(from + 1, to - from - 1);
+    send_all(connection, "HTTP/1.0 200 OK\r\n\r\n");
+    if (path == "/large")
+        for (std::size_t at = 0; at < kDownload; at += kBlock) send_all(connection, block_of(at));
+    else
+        send_all(connection, std::format("the content of {}\n", path));
+    kal::conn::shutdown(connection, kal::conn::shut::write);
+    while (kal_stream_read(kal::conn::stream_of(connection), part.data(), part.size()) > 0) {}
+    kal::conn::close(connection);
+    return path;
+}
+
+struct Fetched {
+    std::string   start;    // of the body, its first bytes
+    std::uint64_t digest{0};
+    std::size_t   size{0};
+};
+
+// The body of `path` at `address`; nothing when no connection is made.
+std::optional<Fetched> fetch(std::string_view address, std::uint16_t port, std::string_view path) {
+    const kal_endpoint to = endpoint_of(address, port);
+    const auto made = kal::conn::open(kal::conn::stream, kal::conn::at(to));
+    if (made.e != kal_ok) return std::nullopt;
+    send_all(made.c, std::format("GET {} HTTP/1.0\r\n\r\n", path));
+    Fetched fetched;
+    Digest digest;
+    std::string head;
+    std::vector<std::byte> part(1u << 16);
+    bool headed = false;
+    for (;;) {
+        const auto got = kal_stream_read(kal::conn::stream_of(made.c), part.data(), part.size());
+        if (got <= 0) break;
+        std::span<const std::byte> body(part.data(), static_cast<std::size_t>(got));
+        if (!headed) {
+            const auto before = head.size();
+            head.append(reinterpret_cast<const char*>(body.data()), body.size());
+            const auto blank = head.find("\r\n\r\n");
+            if (blank == std::string::npos) continue;
+            headed = true;
+            body = body.subspan(blank + 4 - before);
+        }
+        for (std::size_t i = 0; i < body.size() && fetched.start.size() < 64; ++i) fetched.start += static_cast<char>(body[i]);
+        digest.add(body);
+    }
+    kal::conn::close(made.c);
+    fetched.digest = digest.finished();
+    fetched.size = digest.size;
+    return fetched;
+}
+
+// The address the machine's name server gives `name`; empty where it gives none.
+std::string looked_up(std::string_view name) {
+    const auto opened = kal::datagram::open();
+    if (opened.e != kal_ok) return {};
+    std::string query("\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00", 12);
+    for (const auto label : std::views::split(name, '.')) {
+        query += static_cast<char>(std::ranges::distance(label));
+        query.append(std::string_view(label));
+    }
+    query.append("\x00\x00\x01\x00\x01", 5);
+    const auto server = endpoint_of("10.0.2.3", 53);
+    kal::datagram::send_to(opened.d, query.data(), query.size(), server);
+    std::array<unsigned char, 512> answer{};
+    const auto got = kal::datagram::recv_from(opened.d, answer.data(), answer.size()).n;
+    kal::datagram::close(opened.d);
+    // One question and one address: the answer's last four bytes are it.
+    if (got < 16 || (answer[3] & 0x0f) != 0 || answer[7] == 0) return {};
+    const auto n = static_cast<std::size_t>(got);
+    return std::format("{}.{}.{}.{}", answer[n - 4], answer[n - 3], answer[n - 2], answer[n - 1]);
+}
+
+void say_line(const std::string& line) { std::cout << line << '\n' << std::flush; }
+
+std::string started(const std::optional<Fetched>& fetched) { return fetched ? fetched->start : std::string("refused\n"); }
+
+// The first program of a machine whose connections are asked of who started it.
+child net_guest{"net-guest", [](std::vector<std::string>) {
+    const std::string named = looked_up("files.test"), other = looked_up("other.test");
+    say_line(std::format("names {}", named.starts_with("198.18.") && other.starts_with("198.18.") && named != other));
+    std::cout << "by name " << started(fetch(named, 80, "/file")) << std::flush;
+    say_line(std::format("other name {}", fetch(other, 80, "/file") ? "reached" : "refused"));
+    say_line(std::format("number {}", fetch("192.0.2.1", 80, "/file") ? "reached" : "refused"));
+    say_line(std::format("gateway {}", fetch("10.0.2.2", 80, "/file") ? "reached" : "refused"));
+    say_line(std::format("address of no name {}", fetch("198.19.200.1", 80, "/file") ? "reached" : "refused"));
+    std::atomic<int> right{0};
+    {
+        std::vector<std::jthread> at_once;
+        for (int i = 0; i < 10; ++i)
+            at_once.emplace_back([&, i] {
+                const auto fetched = fetch(named, 81, std::format("/small/{}", i));
+                if (fetched && fetched->start == std::format("the content of /small/{}\n", i)) ++right;
+            });
+    }
+    say_line(std::format("at once {}", right.load()));
+    std::optional<Fetched> large;
+    const auto taken = timed([&] { large = fetch(named, 80, "/large"); });
+    say_line(large ? std::format("large {} {:016x} in {} ms", large->size, large->digest, taken) : std::string("large refused"));
+    say_line("done");
+    return 0;
+}};
+
+// The first program of a machine started by hand with `--net loopback:<first> --net localhost:<second>`.
+child net_guest_by_hand{"net-guest-by-hand", [](std::vector<std::string>) {
+    std::uint16_t first = 0, second = 0;
+    std::istringstream(std::getenv("NET_PORTS")) >> first >> second;
+    std::cout << "said port " << started(fetch("10.0.2.2", first, "/file")) << std::flush;
+    say_line(std::format("other port {}", fetch("10.0.2.2", second, "/file") ? "reached" : "refused"));
+    const std::string local = looked_up("localhost");
+    say_line("localhost " + local);
+    say_line(std::format("by its name {}", fetch(local, second, "/file") ? "reached" : "refused"));
+    say_line("done");
+    return 0;
+}};
+
+// A server on this computer's loopback that answers until it goes; `asked` counts what others asked of it.
+class Local {
+public:
+    Local() {
+        const kal_endpoint any_port = endpoint_of("127.0.0.1", 0);
+        const auto made = kal::conn::listen(kal::conn::stream, kal::conn::at(any_port));
+        expect(fatal(made.e == kal_ok));
+        listener_ = made.l;
+        port = static_cast<std::uint16_t>(kal::conn::local(listener_).ep.port);
+        thread_ = std::jthread([this] {
+            for (;;) {
+                const auto taken = kal::conn::accept(listener_);
+                if (taken.e != kal_ok || answer_one(taken.c) == "/stop") return;
+                ++asked;
+            }
+        });
+    }
+    ~Local() {
+        std::ignore = fetch("127.0.0.1", port, "/stop");
+        thread_.join();
+        kal::conn::close(listener_);
+    }
+    std::uint16_t    port{0};
+    std::atomic<int> asked{0};
+
+private:
+    kal_listener listener_{};
+    std::jthread thread_;
+};
+
+// What the loader is to run: this test image as the child `name`, after `lines` of its own. A share `first`
+// beneath `at` holds both; the initial files that are the loader alone are given back.
+os::file loader_for(const std::filesystem::path& at, std::string_view lines, std::string_view name) {
+    std::filesystem::create_directory(at / "first");
+    std::filesystem::copy_file(std::getenv("MVM_E2E_IMAGE"), at / "first" / "image.oke");
+    std::ofstream(at / "first" / "first") << lines << "run /.first/image.oke\nrun --mtest-child\nrun " << name << '\n';
+    const auto loader = whole(std::getenv("MVM_E2E_OKRUN"));
+    const std::array<luban::mvm::InitialFile, 1> files {luban::mvm::InitialFile{"init", loader, true}};
+    const auto archive = luban::mvm::initial_archive(files);
+    expect(fatal(archive.has_value()));
+    return kept(at / "initrd", *archive);
+}
+
 // Set where this system has processors to give: KVM, or the Windows Hypervisor Platform.
 const capability provider{"processors", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
@@ -419,13 +654,6 @@ kal_dir directory(const std::filesystem::path& at) {
     expect(fatal(kal_fs_open_dir(kal_dir{static_cast<kal_uintptr>(there->directory)}, there->relative.data(), there->relative.size(),
                                  &opened) == kal_ok));
     return opened;
-}
-
-std::vector<std::byte> whole(const char* path) {
-    std::ifstream in(path, std::ios::binary);
-    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    const auto view = std::as_bytes(std::span(bytes));
-    return {view.begin(), view.end()};
 }
 
 }  // namespace
@@ -568,26 +796,18 @@ UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, cl
 UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheLoader", tag{"program"}, clause{"MVM-FIRST-PROGRAM"},
                                                provider, a_linux, a_loader, an_image, [] {
     const Scratch scratch;
-    for (const std::string_view name : {"first", "given", "work"}) std::filesystem::create_directory(scratch.at / name);
-    std::filesystem::copy_file(std::getenv("MVM_E2E_IMAGE"), scratch.at / "first" / "image.oke");
+    for (const std::string_view name : {"given", "work"}) std::filesystem::create_directory(scratch.at / name);
     std::ofstream(scratch.at / "given" / "note") << "given to the machine\n";
     std::filesystem::create_directory(scratch.at / "given" / "many");
     for (int i = 0; i < kFiles; ++i) std::ofstream(scratch.at / "given" / "many" / std::to_string(i)) << std::string(4096, 'x');
     std::ofstream(scratch.at / "given" / "large", std::ios::binary) << std::string(kLarge, 'x');
-    std::ofstream(scratch.at / "first" / "first") << "place given ro /data\n"
-                                                    "place work rw /work\n"
-                                                    "memory 16777216 /scratch\n"
-                                                    "as 1000 1000\n"
-                                                    "in /work\n"
-                                                    "with GREETING=hello there\n"
-                                                    "run /.first/image.oke\n"
-                                                    "run --mtest-child\n"
-                                                    "run first-guest\n";
-    const auto loader = whole(std::getenv("MVM_E2E_OKRUN"));
-    const std::array<luban::mvm::InitialFile, 1> files {luban::mvm::InitialFile{"init", loader, true}};
-    const auto archive = luban::mvm::initial_archive(files);
-    expect(fatal(archive.has_value()));
-    auto initrd = kept(scratch.at / "initrd", *archive);
+    auto initrd = loader_for(scratch.at, "place given ro /data\n"
+                                         "place work rw /work\n"
+                                         "memory 16777216 /scratch\n"
+                                         "as 1000 1000\n"
+                                         "in /work\n"
+                                         "with GREETING=hello there\n",
+                             "first-guest");
     auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
     expect(fatal(kernel.has_value()));
 
@@ -686,4 +906,126 @@ UTest Program__ALinuxIsPausedResumedAndTurnedOff{"Program.ALinuxIsPausedResumedA
     const auto status = router.program.wait();
     expect(fatal(status.has_value()));
     expect(eq(status->code, 5));
+}};
+
+UTest Program__ALinuxsConnectionsAreAskedOfWhoStartedIt{"Program.ALinuxsConnectionsAreAskedOfWhoStartedIt", tag{"program"},
+                                                         clause{"MVM-LINUX-NETWORK"}, provider, a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    auto initrd = loader_for(scratch.at, "", "net-guest");
+    auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
+    expect(fatal(kernel.has_value()));
+    Router router{{"serve", "--provider", std::getenv("MVM_E2E_PROVIDER")}};
+    router.welcome();
+    router.open(7, "machine/console");
+    router.open(8, "machine/control");
+    std::array<kal_handle, 3> handles {kal_handle{kal::kind::file, kernel->handle()}, kal_handle{kal::kind::file, initrd.handle()},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "first").h}};
+    Fields asked {{"memory", "536870912"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"}, {"initial-files", "1"},
+                  {"network", "1"}};
+    asked.add("share", "first:ro");
+    router.call(1, "machine/start", asked, handles);
+    kal_close(handles[2]);
+    expect(fatal(eq(reason_of(router.await(Kind::reply, 1)), std::string("reply"))));
+
+    // The router: every connection of the machine is asked of it. It gives a stream for `files.test`, at ports 80
+    // and 81, and holds the ones for 81 until all ten are asked, so that they are open at once.
+    std::vector<std::jthread> servers;
+    std::vector<std::string> wanted;
+    std::vector<std::uint32_t> held;
+    const auto give = [&](std::uint32_t channel) {
+        const auto pair = kal::conn::pair(kal::conn::stream);
+        expect(fatal(pair.e == kal_ok));
+        servers.emplace_back([mine = pair.a] { answer_one(mine); });
+        std::array<kal_handle, 1> theirs {kal_handle{kal::kind::stream, kal::conn::stream_of(pair.b).h}};
+        router.send(Kind::reply, channel, {}, theirs);
+        router.send(Kind::reply_end, channel, {});
+        kal::conn::close(pair.b);
+    };
+    bool ended = false;
+    std::string how;
+    while (!ended) {
+        const auto f = router.next();
+        if (!f) break;
+        if (f->is(Kind::stream_data)) (f->channel == 7 ? router.console : router.control) += f->payload;
+        if (f->is(Kind::event)) {
+            ended = true;
+            how = openbus::open_envelope(f->payload)->fields.value("how");
+        }
+        if (!f->is(Kind::call)) continue;
+        const auto envelope = openbus::open_envelope(f->payload);
+        expect(fatal(envelope && envelope->fields.value("path") == "network/connect"));
+        const auto body = Fields::decode(envelope->body);
+        const std::string host = body->value("host");
+        const auto port = body->number("port");
+        wanted.push_back(std::format("{}:{}", host, port));
+        if (host != "files.test" || (port != 80 && port != 81))
+            router.send(Kind::error, f->channel, Fields{{"code", "denied"}, {"message", "not here"}}.encode());
+        else if (port == 80) give(f->channel);
+        else if (held.push_back(f->channel); held.size() == 10)
+            for (const auto channel : held) give(channel);
+    }
+    expect(fatal(ended)) << router.console;
+    expect(eq(how, std::string("powered off"))) << router.console;
+    const auto status = router.program.wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 0));
+    servers.clear();
+
+    const std::string& said = router.control;
+    Digest sent;
+    for (std::size_t at = 0; at < kDownload; at += kBlock) sent.add(block_of(at));
+    for (const std::string_view line : {"names true", "by name the content of /file", "other name refused", "number refused",
+                                        "gateway refused", "address of no name refused", "at once 10", "done"})
+        expect(said.contains(std::format("{}\n", line))) << line << "\nof:\n" << said << router.console;
+    const std::string large = std::format("large {} {:016x} in ", kDownload, sent.finished());
+    const auto at = said.find(large);
+    expect(fatal(at != std::string::npos)) << large << "\nof:\n" << said;
+    const auto ms = std::stoll(said.substr(at + large.size()));
+    std::println("{} MiB over one connection in {} ms: {:.0f} MiB/s", kDownload >> 20, ms,
+                 static_cast<double>(kDownload >> 20) * 1000 / static_cast<double>(std::max<long long>(ms, 1)));
+    // Nothing but these was asked: an address that no name was given is refused before anybody is asked.
+    std::vector<std::string> expected {"127.0.0.1:80", "192.0.2.1:80", "files.test:80", "files.test:80", "other.test:80"};
+    expected.insert(expected.end(), 10, "files.test:81");
+    std::ranges::sort(expected);
+    std::ranges::sort(wanted);
+    expect(wanted == expected) << std::ranges::to<std::string>(std::views::join_with(wanted, ' '));
+}};
+
+UTest Program__ALinuxByHandReachesWhatWasSaid{"Program.ALinuxByHandReachesWhatWasSaid", tag{"program"}, clause{"MVM-LINUX-NETWORK"},
+                                               provider, a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    Local first, second;
+    loader_for(scratch.at, std::format("with NET_PORTS={} {}\n", first.port, second.port), "net-guest-by-hand");
+    os::process::spawn_options options;
+    set_program(options, {"run", "--kernel", std::getenv("MVM_E2E_KERNEL"), "--initrd", (scratch.at / "initrd").string(), "--memory",
+                          "512M", "--share", "first=" + (scratch.at / "first").string() + ":ro", "--append",
+                          "console=hvc0 reboot=k panic=-1 quiet", "--net", std::format("loopback:{}", first.port), "--net",
+                          std::format("localhost:{}", second.port), "--provider", std::getenv("MVM_E2E_PROVIDER")});
+    options.in = options.out = options.err = os::process::stdio::pipe;
+    options.bound_lifetime = true;
+    auto program = os::process::process::spawn(options);
+    expect(fatal(program.has_value()));
+    std::string complained;
+    std::jthread errors([&] {
+        while (const auto part = program->read_error()) {
+            if (part->empty()) break;
+            complained += *part;
+        }
+    });
+    std::string said;
+    while (const auto part = program->read_output()) {
+        if (part->empty()) break;
+        said += *part;
+    }
+    errors.join();
+    const auto status = program->wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 0)) << said << complained;
+    for (const std::string_view line : {"said port the content of /file", "other port refused", "localhost 10.0.2.2",
+                                        "by its name refused", "done"})
+        expect(said.contains(line)) << line << "\nof:\n" << said << complained;
+    expect(complained.contains(std::format("`localhost` is this computer (127.0.0.1): it is reached only as `--net loopback:{}`",
+                                           second.port))) << complained;
+    expect(eq(first.asked.load(), 1));
+    expect(eq(second.asked.load(), 0)) << "nothing but the port that was said";
 }};

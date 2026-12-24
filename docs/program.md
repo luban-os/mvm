@@ -8,6 +8,7 @@ One process holds one machine. Its processors are a provider's, in a process of 
 ```text
 mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]
         [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
+        [--net <host>[:<port>]|any|loopback:<port>]
 ```
 
 - The kernel is a Linux (`vmlinuz` for x86_64, `Image` for arm64), or an image with a multiboot header that
@@ -17,7 +18,8 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
 - The console is the program's input and output: a Linux's virtio console, and the serial port for what a
   kernel writes before it has drivers. A multiboot kernel reads the serial port. On a terminal the keys go
   to the kernel as they are and `Ctrl-]` turns the machine off.
-- The kernel has a console, a random source and a virtio-fs device for each `--share`.
+- The kernel has a console, a random source, a virtio-fs device for each `--share`, and a network card where
+  there is a `--net`.
 
 ## Shared directories
 
@@ -53,6 +55,26 @@ contexts that do not run the machine's loop: a slow one holds back neither the o
 
 The provider is `--provider`, else the one `MVM_PROVIDER` names, else this system's beside `mvm` or on `PATH`:
 `openhal-cpu-kvm` on Linux, `openhal-cpu-hvf` on macOS, `openhal-cpu-whp` on Windows. It ends with `mvm`.
+
+## The network
+
+A machine with a network card sees a network of its own: itself at `10.0.2.15/24`, the gateway at `10.0.2.2`,
+names at `10.0.2.3`. Behind the card is openhal's `net.user`, so what leaves it is a connection or a datagram of
+this system, and needs no privilege. Where a Linux's command line names no `ip=`, `mvm` adds
+`ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:10.0.2.3`, which a Linux with `CONFIG_IP_PNP` takes without a
+program inside. `mvm` writes no `/etc/resolv.conf`: that file is the caller's, and says
+`nameserver 10.0.2.3` where a program inside looks names up.
+
+By hand, each `--net` says one thing that may be reached; with none there is no card.
+
+| `--net` | Reaches |
+|---|---|
+| `<host>[:<port>]` | the name or address the guest goes by, at the port, or at every port when none is said |
+| `any` | every name and address |
+| `loopback:<port>` | what listens on this computer's loopback at the port; the guest reaches it at `10.0.2.2` |
+
+This computer is reached only by `loopback:<port>`: not by `any`, nor by a name that resolves to its loopback
+(`localhost`) or to another of its own addresses, and `mvm` says so.
 
 ## A Linux with nothing but a loader
 
@@ -104,6 +126,20 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory |
 | `owner` | `<uid>:<gid>`: whom the files of every share belong to inside; `0:0` unless said |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
+| `network` = `1` | a network card whose connections the other end opens; no handle |
+
+With `network`, `mvm` opens nothing itself and its process needs no network: for each connection the guest makes
+it calls the other end, on the same connection:
+
+| Path | Body | Answer |
+|---|---|---|
+| `network/connect` | `host`, `port` | a reply with a handle beside it, the stream the connection goes on; an error refuses it |
+
+`host` is the name the guest looked up: each name is answered, without asking a resolver, by an address of its
+own out of `198.18.0.0/15`, so that a connection to that address is a connection to that name. A guest that goes
+by number is asked about by the number, and the gateway as `127.0.0.1`. No datagram leaves but the questions for
+names, which are answered here. The calls are on channels from 256 on, and several may wait at once; the other
+end decides, and writes down what it decides.
 
 The process ends when its machine has, after `machine/ended`, with the status above; a connection that
 closes turns the machine off.

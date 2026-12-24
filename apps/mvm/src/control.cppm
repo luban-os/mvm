@@ -7,6 +7,7 @@ export module luban.mvm.program.control;
 
 import std;
 import luban.mvm;
+import luban.mvm.program.net;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
 import mcpplibs.os.file;
@@ -14,6 +15,7 @@ import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
 import openhal.device;
+import openhal.net.user;
 import openhal.virtio;
 import openkal.conn;
 import openkal.stream;
@@ -159,6 +161,63 @@ private:
     std::string                  waiting_;
 };
 
+// What this node asks of the other end: `network/connect` {host, port}, which the reply answers with the stream
+// the connection goes on, brought beside it, and an error refuses. Asked from the threads that connect, answered
+// on the reading one; nothing is sent once it was ended.
+class Asking {
+public:
+    explicit Asking(Bus& bus) : bus_(bus) {}
+
+    std::optional<kal_conn> connect(const std::string& host, std::uint16_t port) {
+        std::future<std::optional<kal_conn>> answer;
+        {
+            const std::scoped_lock held{lock_};
+            if (ended_) return std::nullopt;
+            const std::uint32_t channel = next_++;    // a node's channels have the high bit clear
+            answer = asked_[channel].get_future();
+            Fields body;
+            body.add("host", host).add("port", static_cast<std::int64_t>(port));
+            Fields envelope;
+            envelope.add("path", "network/connect");
+            bus_.send(frame(Kind::call, channel, openbus::address(envelope, body.encode())));
+        }
+        return answer.get();
+    }
+    bool waits(std::uint32_t channel) {
+        const std::scoped_lock held{lock_};
+        return asked_.contains(channel);
+    }
+    void answered(std::uint32_t channel, std::optional<kal_conn> connection) {
+        const std::scoped_lock held{lock_};
+        const auto at = asked_.find(channel);
+        if (at == asked_.end()) return;
+        at->second.set_value(connection);
+        asked_.erase(at);
+    }
+    void end() {
+        const std::scoped_lock held{lock_};
+        ended_ = true;
+        for (auto& [channel, promise] : asked_) promise.set_value(std::nullopt);
+        asked_.clear();
+    }
+
+private:
+    Bus&                                                               bus_;
+    std::mutex                                                         lock_;
+    std::map<std::uint32_t, std::promise<std::optional<kal_conn>>>     asked_;
+    std::uint32_t                                                      next_ { 0x100 };    // past the offers'
+    bool                                                               ended_ { false };
+};
+
+// The connection a handle that came with a reply is; nothing, and the handle closed, for what is none.
+std::optional<kal_conn> connection_of(kal_handle handle) {
+    if (handle.kind == kal::kind::conn) return kal_conn{handle.h};
+    kal_conn out{};
+    if (kal_conn_adopt(kal_stream_of(handle), kal::conn::stream.bits, &out) == kal_ok) return out;
+    kal_close(handle);
+    return std::nullopt;
+}
+
 // Whether a call's target is this node's endpoint `name`: a router may have made the path absolute.
 bool names(std::string_view path, std::string_view name) {
     return path == name || (path.size() > name.size() && path.ends_with(name) && path[path.size() - name.size() - 1] == '/');
@@ -172,11 +231,14 @@ public:
           control_(std::string(kControlPort), [this](std::span<const std::byte> b) { control_out_.say(b); }),
           control_in_(control_, [this](std::span<const std::byte> b) { return control_.input(b); },
                       [this](std::size_t taken) { credit(taken); }),
-          random_(random_source()) {}
+          random_(random_source()), asking_(std::make_shared<Asking>(bus)) {}
 
     void heard(const Frame& f) {
         switch (f.known()) {
             case Kind::welcome: return offer();
+            case Kind::reply:
+            case Kind::reply_end:
+            case Kind::error: return answered(f);
             case Kind::call:
                 call(f);
                 return bus_.drop_handles();    // what a call brought and did not take is nobody else's
@@ -206,12 +268,20 @@ public:
     // The other end has gone: the machine is turned off, and this program ends with it. The status when none
     // was made.
     int gone() {
+        asking_->end();    // the threads that connect are answered
         if (machine_) machine_->power_off();
         if (runner_.joinable()) runner_.join();
         return 1;
     }
 
 private:
+    void answered(const Frame& f) {
+        if (!asking_->waits(f.channel)) return;
+        const auto brought = f.known() == Kind::reply ? bus_.take(1) : std::nullopt;
+        asking_->answered(f.channel, brought ? connection_of(brought->front()) : std::nullopt);
+        bus_.drop_handles();
+    }
+
     void offer() {
         std::uint32_t channel = 1;
         for (const auto& [path, kind] : {std::pair{"machine/start", "service"}, {"machine/pause", "service"},
@@ -273,6 +343,7 @@ private:
     }
 
     // The files of every shared directory are said to be `owner`'s (`<uid>:<gid>`; user and group 0 unless said).
+    // `network` 1 gives it a network card whose every connection is asked of the other end (`Asking`).
     // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
     // directory for each `share` field (`<name>[:ro|:steady]`), in their order, then a connection to a
     // processors' provider when `provider` is 1.
@@ -324,6 +395,9 @@ private:
         }
         for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
         if (spec.devices.empty()) spec.devices = {"console", "random", "control"};
+        const bool network = asked.value("network") == "1" || asked.value("network") == "true";
+        if (network && !std::ranges::contains(spec.devices, "network")) spec.devices.emplace_back("network");
+        if (network && of_linux(spec.kernel.boot)) spec.kernel.command_line = with_address(spec.kernel.command_line);
 
         std::uintptr_t processors = 0;
         if (given) processors = handles->back().h;
@@ -339,6 +413,14 @@ private:
         std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
         for (const auto& share : shares_) devices.push_back(share.get());
         devices.append_range(std::initializer_list<openhal::device::Device*>{&console_, random_.get(), &control_in_});
+        card_.reset();    // of a start that was refused
+        if (network) {
+            // The other end decides and opens everything, the gateway's own connections included.
+            card_.emplace(openhal::net::user::Options{
+                .connect = [asking = asking_](const std::string& host, std::uint16_t port) { return asking->connect(host, port); },
+                .loopback = true});
+            devices.push_back(&card_->device());
+        }
         auto machine = Machine::start(spec, {kernel, initial_files},
                                       {.processors = processors, .devices = std::move(devices),
                                        .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
@@ -370,6 +452,8 @@ private:
     std::optional<Processors>              processors_;
     std::optional<Contexts>                contexts_;    // shared directories are answered on them
     std::vector<std::unique_ptr<openhal::virtio::Share>> shares_;
+    std::shared_ptr<Asking>                asking_;    // shared with the threads that connect
+    std::optional<NetworkCard>             card_;
     std::optional<Machine>                 machine_;    // after its devices: it goes before them
     std::thread                            runner_;
 };

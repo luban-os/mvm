@@ -3,11 +3,13 @@ export module luban.mvm.program.run;
 
 import std;
 import luban.mvm;
+import luban.mvm.program.net;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
 import mcpplibs.os.terminal;
 import openhal.cpu;
 import openhal.device;
+import openhal.net.user;
 import openhal.virtio;
 import openkal.stream;
 
@@ -61,6 +63,9 @@ int run(const Run& asked) {
     spec.kernel.boot = recognize(*kernel).value_or(Boot::linux_x86_64);
     const bool linux_kernel = of_linux(spec.kernel.boot);
     spec.kernel.command_line = asked.command_line.value_or(linux_kernel ? "console=hvc0 reboot=k panic=-1" : "");
+    const bool network = asked.net.network();
+    if (network) spec.devices.emplace_back("network");
+    if (network && linux_kernel) spec.kernel.command_line = with_address(spec.kernel.command_line);
     spec.kernel.initial_files = !initial_files.empty();
     for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write, .steady = share.steady});
 
@@ -70,9 +75,17 @@ int run(const Run& asked) {
     openhal::virtio::Console console{print};
     Fed typed{console, [&](std::span<const std::byte> bytes) { return console.input(bytes); }};
     const auto random = random_source();
+    std::optional<NetworkCard> card;    // before the machine: it goes after it
+    if (network) {
+        // The loopback is reached as the gateway, and `may` says by which ports.
+        card.emplace(openhal::net::user::Options{
+            .may = may_of(asked.net, address_is_own, [](const std::string& why) { std::println(std::cerr, "mvm: {}", why); }),
+            .loopback = true});
+    }
     std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
     for (const auto& share : shares) devices.push_back(share.get());
     devices.append_range(std::initializer_list<openhal::device::Device*>{&typed, random.get()});
+    if (card) devices.push_back(&card->device());
     auto machine = Machine::start(spec, {*kernel, initial_files},
                                   {.processors = processors->connection, .devices = std::move(devices), .serial = print});
     if (!machine) return refused(machine.error());

@@ -20,6 +20,23 @@ struct Owner {
     std::uint32_t group { 0 };
 };
 
+// What a machine started by hand may reach over its network: by the name or address the guest went by, with
+// its port where one was said. This computer's loopback only by the ports said for it.
+struct Reach {
+    struct Host {
+        std::string   name;
+        std::uint16_t port { 0 };    // 0: any
+    };
+    bool                       any { false };
+    std::vector<Host>          hosts;
+    std::vector<std::uint16_t> loopback;
+
+    bool network() const { return any || !hosts.empty() || !loopback.empty(); }
+};
+
+// Adds what one `--net` says: `any`, `loopback:<port>` or `<host>[:<port>]`. False for what is none of them.
+bool take_net(std::string_view text, Reach& reach);
+
 struct Run {
     std::string                  kernel, initial_files;
     std::optional<std::string>   command_line;
@@ -28,6 +45,7 @@ struct Run {
     std::uint32_t                processors { 1 };
     std::uint64_t                memory_bytes { 512ull << 20 };
     Owner                        owner;
+    Reach                        net;    // no network card where it names nothing
 };
 
 struct Serve {
@@ -50,6 +68,7 @@ std::optional<std::uint64_t> size_of(std::string_view text);
 inline constexpr std::string_view kUsage =
     "mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]\n"
     "        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]\n"
+    "        [--net <host>[:<port>]|any|loopback:<port>]\n"
     "mvm serve [--provider <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
@@ -91,6 +110,28 @@ void take_mode(std::string_view& text, SharedDirectory& share) {
     }
 }
 
+bool take_net(std::string_view text, Reach& reach) {
+    if (text == "any") return reach.any = true;
+    if (text.starts_with("any:")) return false;    // `any` is of every port
+    std::uint16_t port = 0;
+    if (const auto colon = text.find(':'); colon != std::string_view::npos) {
+        const auto said = number<std::uint16_t>(text.substr(colon + 1));
+        if (!said || *said == 0) return false;
+        port = *said;
+        text = text.substr(0, colon);
+    }
+    if (text == "loopback") {
+        if (port) reach.loopback.push_back(port);
+        return port != 0;
+    }
+    const auto allowed = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.'; };
+    if (text.empty() || !std::ranges::all_of(text, allowed)) return false;
+    std::string name(text);
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    reach.hosts.push_back({std::move(name), port});
+    return true;
+}
+
 std::optional<Owner> owner_of(std::string_view text) {
     const auto colon = text.find(':');
     if (colon == std::string_view::npos) return std::nullopt;
@@ -123,7 +164,7 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         const bool known = option == "--provider"
                            || (verb == "run" && (option == "--kernel" || option == "--initrd" || option == "--append"
                                                  || option == "--share" || option == "--owner" || option == "--processors"
-                                                 || option == "--memory"));
+                                                 || option == "--memory" || option == "--net"));
         if (!known) return std::unexpected(std::format("`mvm {}` has no `{}`", verb, option));
         if (++i == arguments.size()) return std::unexpected(std::format("`{}` needs a value", option));
         const std::string& value = arguments[i];
@@ -132,6 +173,9 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         else if (option == "--kernel") run.kernel = value;
         else if (option == "--initrd") run.initial_files = value;
         else if (option == "--append") run.command_line = value;
+        else if (option == "--net") {
+            if (!take_net(value, run.net)) return wrong("`any`, `loopback:<port>` or <host>[:<port>]");
+        }
         else if (option == "--owner") {
             const auto owner = owner_of(value);
             if (!owner) return wrong("<uid>:<gid>");

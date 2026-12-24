@@ -19,4 +19,5 @@ import openbus
 import luban.xfs.serve
 depend openbus.openbus
 depend openhal.virtio
+depend openhal.net
 depend luban.xfs-serve

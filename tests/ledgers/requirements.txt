@@ -55,3 +55,7 @@ MVM-PROGRAM-CONTROL
 # what may be slow is done on contexts of the machine's own, so that it holds back neither the other
 # devices nor a pause or a stop; what is given to contexts that have ended is dropped
 MVM-SLOW-WORK
+
+# what `mvm run --net` says is what a machine may reach: by the name or address it went by, and this computer only
+# by the ports of its loopback that were said; a Linux is given its address on its command line
+MVM-PROGRAM-NET

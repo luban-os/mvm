@@ -24,7 +24,8 @@ luban.mvm = { path = "../.." }
 openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "ed82f44845f5e1417c70f2066e722ba3034ec18b" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "673ce3d2b50e810e4f4f7b2b7483e67cf59639a0" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "c7ab0da98886856ea0c738a15d8c0cabbd3d1f69" }
+openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "c7ab0da98886856ea0c738a15d8c0cabbd3d1f69" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
 # A shared directory is answered by xfs's file service.
 luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "55cf9c7cc236b47b6f30bdf5bca148b06bf1a070" }
