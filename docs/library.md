@@ -39,5 +39,28 @@ completion from any context; `Contexts` are a few contexts of the machine's own 
 long does not run on the loop. The program's parts (`apps/mvm/src/parts.cppm`) join a `Share`, a directory
 and xfs's service so. A machine that goes detaches its devices: a completion that comes later writes nothing.
 
+Every other device is one too: the caller makes it, puts it in `Parts::devices` and names it in
+`MachineSpec::devices`, once for each. Those of one name are placed in the order they are given, which is the
+order a Linux numbers them: the first `block` is `vda`, the first `input` its first event device. openhal's
+names are `console`, `random`, `control`, `block`, `network`, `gpu`, `input` and `sound`; `refusals` says which
+are asked for and not brought.
+
+A screen is `openhal::virtio::Gpu`, made with its size and a function that is given the picture:
+
+```cpp
+openhal::virtio::Gpu screen(1280, 800, [&](const openhal::device::Picture& picture, const openhal::device::Area& changed) {
+    keep(picture.width, picture.height, picture.stride, picture.pixels, changed);    // copy: valid until this returns
+});
+openhal::virtio::Input keyboard(openhal::virtio::Input::Kind::keyboard);
+
+spec.devices = {"console", "random", "gpu", "input"};
+auto machine = luban::mvm::Machine::start(spec, images, {.processors = provider, .devices = {&console, &random, &screen, &keyboard}});
+machine->post([&] { keyboard.give(press_of_a_key); });    // input is given on the machine's loop
+```
+
+The function is called on the loop while the device is held: it copies what it needs and returns. Our
+`linux-kernel-virt` has the drivers of the display and of input built in; it has none for sound, which the
+package's next configuration is to have. `openhal::virtio::Sound` is found by such a Linux and used by none yet.
+
 A provider can be pretended in a test: a thread at the other end of a connection that says what a provider
 says (`tests/unit/test_machine.cpp`).

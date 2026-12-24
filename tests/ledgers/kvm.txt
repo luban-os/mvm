@@ -43,3 +43,7 @@ MVM-LINUX-NETWORK
 # with KVM, a Linux writes to its disks what is then in their files; a disk only read refuses, and one kept apart
 # leaves its file unchanged
 MVM-LINUX-DISKS
+
+# with KVM, a Linux finds a screen, keys, a pointer and a sound device: what it draws is given to the caller, and
+# it reads what the caller types and points at
+MVM-LINUX-DEVICES

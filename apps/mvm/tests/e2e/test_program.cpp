@@ -14,7 +14,12 @@ import mcpplibs.os.process;
 import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
+import openhal.device;
 import openhal.disk;
+import openhal.virtio;
+import openhal.virtio.gpu;
+import openhal.virtio.input;
+import openhal.virtio.sound;
 import openkal.conn;
 import openkal.datagram;
 import openkal.fs;
@@ -23,6 +28,8 @@ import openkal.process;
 import openkal.stream;
 import openkal.types;
 import luban.mvm;
+import luban.mvm.program.options;
+import luban.mvm.program.parts;
 
 using namespace mcpplibs::mtest;
 namespace os = mcpplibs::os;
@@ -558,6 +565,55 @@ std::string looked_up(std::string_view name) {
 void say_line(const std::string& line) { std::cout << line << '\n' << std::flush; }
 
 std::string started(const std::optional<Fetched>& fetched) { return fetched ? fetched->start : std::string("refused\n"); }
+
+// The first program of a machine with a screen, keys, a pointer and a sound device: it colours the screen and
+// says what is typed and pointed at it.
+child devices_guest{"devices-guest", [](std::vector<std::string>) {
+    const auto word = [](const std::string& path) {
+        std::string value;
+        std::getline(std::ifstream(path), value);
+        return value;
+    };
+    std::vector<std::string> ids;
+    for (const auto& device : std::filesystem::directory_iterator("/sys/bus/virtio/devices")) ids.push_back(word(device.path().string() + "/device"));
+    std::ranges::sort(ids);
+    say_line("virtio " + std::ranges::to<std::string>(std::views::join_with(ids, ' ')));
+    say_line("screen " + word("/sys/class/drm/card0-Virtual-1/modes"));
+    std::map<std::string, os::file> events;
+    for (const auto& input : std::filesystem::directory_iterator("/sys/class/input")) {
+        const std::string name = input.path().filename().string();
+        if (!name.starts_with("event")) continue;
+        auto file = os::file::open("/dev/input/" + name);
+        if (file) events.emplace(word(input.path().string() + "/device/name"), std::move(*file));
+    }
+    for (const auto& [name, file] : events) say_line("input " + name);
+    // The whole screen red: the kernel's console on it is told to clear it with a red background.
+    say_line(std::format("drawn {}", static_cast<bool>(std::ofstream("/dev/tty0") << "\x1b[41m\x1b[2J" << std::flush)));
+    // The next `n` events that are not the end of a report: a struct input_event is 24 bytes, its type, code and
+    // value the last 8 of them.
+    const auto heard = [&](const std::string& name, int n) {
+        const auto at = events.find(name);
+        if (at == events.end()) return std::string(" nothing");
+        std::string out;
+        while (n > 0) {
+            std::array<std::byte, 24> event{};
+            if (kal_stream_read(kal::fs::stream_of(kal_file{at->second.handle()}), event.data(), event.size()) != 24) break;
+            std::uint16_t type = 0, code = 0;
+            std::int32_t value = 0;
+            std::memcpy(&type, event.data() + 16, 2);
+            std::memcpy(&code, event.data() + 18, 2);
+            std::memcpy(&value, event.data() + 20, 4);
+            if (type == 0) continue;
+            out += std::format(" {} {} {}", type, code, value);
+            --n;
+        }
+        return out;
+    };
+    say_line("keys" + heard("openhal keyboard", 2));
+    say_line("pointer" + heard("openhal pointer", 2));
+    say_line("done");
+    return 0;
+}};
 
 // The first program of a machine with three disks: `vda`, with a partition; `vdb`, only read; `vdc`, whose file
 // is only read and keeps what is written apart.
@@ -1195,4 +1251,66 @@ UTest Program__ALinuxsDisksAreFilesHere{"Program.ALinuxsDisksAreFilesHere", tag{
     std::array<std::byte, 16> read{};
     expect((*over)->read(0, read));
     expect(std::string(reinterpret_cast<const char*>(read.data()), read.size()) == "kept apart\nccccc");
+}};
+
+UTest Program__ALinuxFindsAScreenKeysAPointerAndSound{"Program.ALinuxFindsAScreenKeysAPointerAndSound", tag{"program"},
+                                                      clause{"MVM-LINUX-DEVICES"}, provider, a_linux, a_loader, an_image, [] {
+    namespace mvm = luban::mvm;
+    namespace virtio = openhal::virtio;
+    const Scratch scratch;
+    loader_for(scratch.at, "", "devices-guest");
+    const auto kernel = mvm::program::contents(std::getenv("MVM_E2E_KERNEL"));
+    const auto initrd = mvm::program::contents((scratch.at / "initrd").string());
+    expect(fatal(kernel && initrd));
+    auto contexts = mvm::Contexts::start();
+    expect(fatal(contexts.has_value()));
+
+    // What the guest draws is looked at; once the screen is red, a key is typed and a point pointed at.
+    std::optional<mvm::Machine> machine;
+    std::atomic<bool> drawn{false};
+    std::uint32_t width = 0, height = 0;
+    virtio::Input keyboard(virtio::Input::Kind::keyboard), pointer(virtio::Input::Kind::pointer);
+    virtio::Sound sound;
+    virtio::Gpu screen(800, 600, [&](const openhal::device::Picture& picture, const openhal::device::Area&) {
+        const std::size_t at = 300u * picture.stride + 4 * 400;    // the middle: blue, green, red
+        if (drawn || at + 3 > picture.pixels.size() || picture.pixels[at] != std::byte{0} || picture.pixels[at + 1] != std::byte{0}
+            || picture.pixels[at + 2] != std::byte{0xaa})
+            return;
+        drawn = true;
+        width = picture.width, height = picture.height;
+        machine->post([&] {
+            const std::array<openhal::device::InputEvent, 1> press{{{1, 30, 1}}}, release{{{1, 30, 0}}};
+            const std::array<openhal::device::InputEvent, 2> point{{{3, 0, 100}, {3, 1, 200}}};
+            expect(keyboard.give(press) && keyboard.give(release) && pointer.give(point));
+        });
+    });
+    std::string console;
+    virtio::Console says{[&](std::span<const std::byte> bytes) { console.append(reinterpret_cast<const char*>(bytes.data()), bytes.size()); }};
+    const auto random = mvm::program::random_source();
+    const auto share = mvm::program::shared_directory({.tag = "first", .write = false}, {}, directory(scratch.at / "first"),
+                                                      contexts->runner());
+
+    mvm::MachineSpec spec{.processors = 2, .memory_bytes = 512ull << 20,
+                          .devices = {"console", "random", "gpu", "input", "input", "sound"}};
+    spec.kernel.boot = mvm::recognize(*kernel).value_or(mvm::Boot::linux_x86_64);
+    spec.kernel.command_line = "console=hvc0 reboot=k panic=-1 quiet";
+    spec.kernel.initial_files = true;
+    spec.shares = {{.tag = "first"}};
+    auto processors = mvm::program::start_processors(std::getenv("MVM_E2E_PROVIDER"));
+    expect(fatal(processors.has_value())) << processors.error_or("");
+    auto started = mvm::Machine::start(spec, {*kernel, *initrd},
+                                       {.processors = processors->connection,
+                                        .devices = {share.get(), &says, random.get(), &screen, &keyboard, &pointer, &sound},
+                                        .serial = {}});
+    expect(fatal(started.has_value())) << (started ? "" : started.error().front());
+    machine.emplace(std::move(*started));
+    const auto ended = machine->wait();
+    expect(ended.how == openhal::cpu::End::power_off) << ended.reason << console;
+    machine.reset();
+    contexts->leave();
+
+    for (const std::string_view line : {"virtio 0x0003 0x0004 0x0010 0x0012 0x0012 0x0019 0x001a", "screen 800x600", "input openhal keyboard",
+                                        "input openhal pointer", "drawn true", "keys 1 30 1 1 30 0", "pointer 3 0 100 3 1 200", "done"})
+        expect(console.contains(line)) << line << "\nof:\n" << console;
+    expect(drawn && width == 800 && height == 600) << "what was drawn was given to the caller";
 }};
