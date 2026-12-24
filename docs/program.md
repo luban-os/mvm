@@ -89,8 +89,8 @@ By hand, each `--net` says one thing that may be reached; with none there is no 
 This computer is reached only by `loopback:<port>`: not by `any`, nor by a name that resolves to its loopback
 (`localhost`) or to another of its own addresses, and `mvm` says so.
 
-`mvm` asks the host's resolver for a name. The image that `okrun` starts has none to ask, for openkal resolves
-no names: there `--net` reaches addresses and `localhost`. Under `mvm serve` the caller connects by name.
+`mvm` asks this system's resolver for a name; as an image it asks the servers `/etc/resolv.conf` names. Under
+`mvm serve` the caller connects, by name.
 
 ## A Linux with nothing but a loader
 
