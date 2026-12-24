@@ -4,7 +4,7 @@ name: CI
 # The job `native` builds for Linux itself and judges the requirements of tests/ledgers; the job `kvm`
 # runs them with the processor itself and also judges tests/ledgers/kvm.txt; the job `whp` runs the images'
 # cases with the processors of Windows; the job `arm64` starts a Linux for arm64 with mvm, in an emulated arm64
-# machine that has KVM.
+# machine that has KVM; the job `hvf` starts mvm on a Mac, whose hosted runners give no virtual machine.
 
 on:
   push:
@@ -80,6 +80,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-system-arm cpio
       - name: A Linux for arm64 starts a Linux
         run: bash tools/ci/arm64.sh
+
+  # mvm with Hypervisor.framework's provider on a Mac: built, signed and started. GitHub's Macs give no virtual
+  # machine, so what this job reads is the refusal; a person with a Mac runs the same script.
+  hvf:
+    needs: lint
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/ci/tools.sh mcpp
+      - name: Build, sign, start and read what it says
+        run: |
+          set +e; bash tools/try-on-a-mac.sh | tee run.txt; status=${PIPESTATUS[0]}; set -e
+          [ "$status" = 0 ] || { [ "$status" = 3 ] && grep '^refused: mvm: ' run.txt; }
 
   images:
     name: images (built once)

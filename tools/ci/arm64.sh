@@ -13,12 +13,12 @@ okrun=$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 downloads=${MVM_ARM64_DOWNLOADS:-$work/downloads}
-mkdir -p "$downloads" "$work"/{modules,outer/mvm,inner/{bin,lib,dev,proc,sys,mnt}}
+mkdir -p "$downloads" "$work"/{modules,outer/mvm}
 
 # The file $1 of the downloads, from the address $2, with the digest $3.
 fetch() {
   [ -f "$downloads/$1" ] || curl -fsSL --retry 5 -o "$downloads/$1" "$2"
-  echo "$3  $downloads/$1" | sha256sum -c --quiet - || { rm -f "$downloads/$1"; echo "arm64: $2 is not the file expected" >&2; exit 1; }
+  bash tools/ci/checked.sh "$downloads/$1" "$3" || { rm -f "$downloads/$1"; echo "arm64: $2 is not the file expected" >&2; exit 1; }
 }
 fetch vmlinuz-virt "$alpine/netboot-3.22.8/vmlinuz-virt" ebf299aa6829b15166008db24b076ac0a8b3e778c72ed66be488742aaf05d741
 fetch initramfs-virt "$alpine/netboot-3.22.8/initramfs-virt" 0f7da92ca19e6b87b8f0a250e3ce84cc8335c16b2369b18d96f68cc486d638b8
@@ -53,23 +53,7 @@ PY
 # The second Linux: a shell, and the drivers its kernel has as modules.
 tar -xzf "$downloads/rootfs.tar.gz" -C "$work/outer"
 (cd "$work/modules" && zcat "$downloads/initramfs-virt" | cpio -idm --quiet)
-cp "$work/outer/bin/busybox" "$work/inner/bin/"
-cp "$work/outer/lib/ld-musl-aarch64.so.1" "$work/inner/lib/"
-for module in virtio_mmio rng-core virtio-rng fuse virtiofs; do
-  find "$work/modules" -name "$module.ko" -exec cp {} "$work/inner/lib/" \;
-done
-cat > "$work/inner/init" <<'INIT'
-#!/bin/busybox sh
-b=/bin/busybox
-$b mount -t devtmpfs dev /dev; $b mount -t proc proc /proc; $b mount -t sysfs sys /sys
-exec > /dev/kmsg 2>&1
-for module in virtio_mmio rng-core virtio-rng fuse virtiofs; do $b insmod /lib/$module.ko; done
-exec > /dev/hvc0 2>&1
-echo "inner: $($b uname -m), $($b nproc) processors, random $($b head -c 4 /dev/hwrng | $b od -An -tx1)"
-$b mount -t virtiofs work /mnt && $b cat /mnt/said && $b date +%s > /mnt/date
-$b umount /mnt
-$b poweroff -f
-INIT
+bash tools/ci/guest.sh "$downloads/rootfs.tar.gz" "$work/outer/mvm/inner.cpio" "$work/modules"
 cat > "$work/outer/init" <<'INIT'
 #!/bin/sh
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mount -t tmpfs tmp /tmp
@@ -82,8 +66,7 @@ away=$(($(date +%s) - $(cat /tmp/work/date)))
 [ "$away" -ge 0 ] && [ "$away" -le 120 ] && echo "MVM-ARM64-DATE right"
 poweroff -f
 INIT
-chmod +x "$work/inner/init" "$work/outer/init"
-(cd "$work/inner" && find . | cpio -o -H newc --quiet) > "$work/outer/mvm/inner.cpio"
+chmod +x "$work/outer/init"
 (cd "$work/outer" && find . | cpio -o -H newc --quiet | gzip -1) > "$work/outer.gz"
 
 timeout 900 "${QEMU:-qemu-system-aarch64}" -M virt,virtualization=on,gic-version=3 -cpu max,pauth-impdef=on -smp 2 -m 2G \
