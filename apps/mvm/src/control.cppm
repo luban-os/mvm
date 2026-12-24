@@ -164,24 +164,27 @@ private:
 
 // What this node asks of the other end: `network/connect` {host, port}, which the reply answers with the stream
 // the connection goes on, brought beside it, and an error refuses. Asked from the threads that connect, answered
-// on the reading one; nothing is sent once it was ended.
+// on the reading one; once it was ended nothing more is waited for.
 class Asking {
 public:
     explicit Asking(Bus& bus) : bus_(bus) {}
 
     std::optional<kal_conn> connect(const std::string& host, std::uint16_t port) {
         std::future<std::optional<kal_conn>> answer;
+        std::uint32_t channel = 0;
         {
             const std::scoped_lock held{lock_};
             if (ended_) return std::nullopt;
-            const std::uint32_t channel = next_++;    // a node's channels have the high bit clear
+            channel = next_++;    // a node's channels have the high bit clear
             answer = asked_[channel].get_future();
-            Fields body;
-            body.add("host", host).add("port", static_cast<std::int64_t>(port));
-            Fields envelope;
-            envelope.add("path", "network/connect");
-            bus_.send(frame(Kind::call, channel, openbus::address(envelope, body.encode())));
         }
+        // Sent with no lock held: a send may wait for the other end to read, and the reading thread takes the
+        // lock for every reply.
+        Fields body;
+        body.add("host", host).add("port", static_cast<std::int64_t>(port));
+        Fields envelope;
+        envelope.add("path", "network/connect");
+        bus_.send(frame(Kind::call, channel, openbus::address(envelope, body.encode())));
         return answer.get();
     }
     bool waits(std::uint32_t channel) {
