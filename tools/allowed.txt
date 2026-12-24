@@ -6,7 +6,8 @@ import mcpplibs.*
 import openkal
 import openkal.*
 import openhal
-import openhal.*
+import openhal.cpu
+import openhal.device
 depend mcpplibs.*
 depend openkal
 depend openkal-*
@@ -16,6 +17,7 @@ depend openlifa.openhal
 # base's openbus for the connection it is told over. Still never luban or subos.
 in apps/mvm
 import openbus
+import openhal.*
 import luban.xfs.serve
 depend openbus.openbus
 depend openhal.virtio

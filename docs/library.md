@@ -71,8 +71,8 @@ machine->post([&] { keyboard.give(press_of_a_key); });    // input is given on t
 ```
 
 The function is called on the loop while the device is held: it copies what it needs and returns. Our
-`linux-kernel-virt` has the drivers of the display and of input built in; it has none for sound, which the
-package's next configuration is to have. `openhal::virtio::Sound` is found by such a Linux and used by none yet.
+`linux-kernel-virt` has the drivers of the display and of input built in, and none for sound: `openhal::virtio::Sound`
+is found by such a Linux and used by a kernel that has one.
 
 A provider can be pretended in a test: a thread at the other end of a connection that says what a provider
 says (`tests/unit/test_machine.cpp`).

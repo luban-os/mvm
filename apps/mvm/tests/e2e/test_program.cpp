@@ -907,6 +907,36 @@ UTest Program__WhatCannotBeReceivedIsSaid{"Program.WhatCannotBeReceivedIsSaid", 
     for (const auto d : {whole, read}) kal_close(kal_handle{kal::kind::dir, d.h});
 }};
 
+// What was given in the place of something else is released with the refusal: the other end of a connection hears that.
+UTest Program__ARefusedStartKeepsNothing{"Program.ARefusedStartKeepsNothing", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    auto router = std::make_optional<Router>(std::vector<std::string>{"serve"});
+    router->welcome();
+    std::array<kal_conn, 3> mine{};
+    std::array<kal_handle, 3> handles;    // for the kernel, for the files it starts with and for a directory
+    for (std::size_t i = 0; i < mine.size(); ++i) {
+        kal_conn theirs{};
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine[i], &theirs) == kal_ok));
+        handles[i] = {kal::kind::conn, theirs.h};
+    }
+    router->call(1, "machine/start", Fields{{"initial-files", "1"}, {"share", "work"}}, handles);
+    for (const auto& h : handles) kal_close(h);
+    const auto why = reason_of(router->await(Kind::reply, 1));
+    expect(why.contains("is not a file") && why.contains("is not a directory")) << why;
+    std::atomic<int> heard { 0 };
+    std::vector<std::jthread> ends;
+    for (const auto connection : mine)
+        ends.emplace_back([&heard, connection] {
+            std::array<char, 16> bytes;
+            kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), nullptr, 0};
+            if (kal_conn_recv(connection, &in) == kal_err_closed) ++heard;
+            kal_close(kal_handle{kal::kind::conn, connection.h});
+        });
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{10}; heard < 3 && std::chrono::steady_clock::now() < until;)
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    expect(eq(heard.load(), 3)) << "while the program that refused is there still";
+    router.reset();    // with its end all of them end
+}};
+
 UTest Program__ARefusedStartLeavesNoProvider{"Program.ARefusedStartLeavesNoProvider", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
     const std::string provider {"/bin/true"};    // a program that ends at once is a provider that says nothing
     if (!std::filesystem::exists("/proc/self/stat") || !std::filesystem::exists(provider))

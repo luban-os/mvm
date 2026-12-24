@@ -384,6 +384,7 @@ private:
         const auto read = [&](kal_handle handle) {
             auto bytes = handle.kind == kal::kind::file ? contents(os::file::adopt(handle.h))
                                                         : std::unexpected<std::string>("what was given is not a file");
+            if (handle.kind != kal::kind::file) kal_close(handle);
             if (!bytes) why.push_back(bytes.error());
             return bytes.value_or(std::vector<std::byte>{});
         };
@@ -411,8 +412,12 @@ private:
         for (std::size_t i = 0; i < shared.size(); ++i) {
             const kal_handle directory = (*handles)[1u + files + i];
             spec.shares.push_back({.tag = shared[i].tag, .write = shared[i].write, .steady = shared[i].steady});
+            if (directory.kind == kal::kind::dir && contexts_) {
+                shares_.push_back(shared_directory(shared[i], owner, kal_dir{directory.h}, contexts_->runner()));
+                continue;
+            }
             if (directory.kind != kal::kind::dir) why.push_back(std::format("what was given to share as `{}` is not a directory", shared[i].tag));
-            else if (contexts_) shares_.push_back(shared_directory(shared[i], owner, kal_dir{directory.h}, contexts_->runner()));
+            kal_close(directory);
         }
         for (const auto device : asked.all("device")) spec.devices.emplace_back(device);
         if (spec.devices.empty()) spec.devices = {"console", "random", "control"};
