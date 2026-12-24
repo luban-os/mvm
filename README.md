@@ -7,11 +7,9 @@ A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. 
 [openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal): one
 image runs everywhere, and only the provider of the processors differs.
 
-> **Status: in development.** Every change is run on x86_64 with KVM and with Windows' Hypervisor Platform: a
-> Linux and a multiboot kernel, disks, a network, a screen, keys, a pointer and sound, shared directories (this
-> system's `/` as one only with KVM); on arm64 with KVM, in an emulated machine, a Linux's start, a loader as
-> its first program, disks and the network by hand. On macOS no machine has ever been started (hosted Macs give
-> none): `tools/try-on-a-mac.sh`. Our Linux has no sound driver.
+> **Status: in development.** Every change starts a Linux on x86_64 with KVM and with the Windows Hypervisor
+> Platform, and on arm64 with KVM in an emulated machine. No machine was started on a Mac yet, as hosted ones
+> give none: `tools/try-on-a-mac.sh` is for a person with one. [What runs where](docs/build.md).
 
 | Form | For |
 |---|---|
