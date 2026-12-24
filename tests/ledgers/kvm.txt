@@ -32,3 +32,6 @@ MVM-SHARE-COMPILE
 
 # 100000 files opened one after another do not exhaust the program's descriptors
 MVM-SHARE-MANY
+
+# a Linux that is paused runs nothing until it is resumed, and is turned off from outside
+MVM-LINUX-PAUSE

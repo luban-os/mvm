@@ -198,9 +198,51 @@ void put(std::vector<std::byte>& out, std::uint64_t value, std::size_t size) {
     for (std::size_t i = 0; i < size; ++i) out.push_back(static_cast<std::byte>(value >> (8 * i)));
 }
 
+// A static x86_64 program of Linux made of `code`, which its data follows.
+std::vector<std::byte> linux_program(std::span<const std::byte> code) {
+    constexpr std::uint64_t kAt = 0x400000, kHeaders = 64 + 56;
+    std::vector<std::byte> elf;
+    put(elf, 0x00010102464c457full, 8); put(elf, 0, 8);
+    put(elf, 2, 2); put(elf, 62, 2); put(elf, 1, 4); put(elf, kAt + kHeaders, 8); put(elf, 64, 8); put(elf, 0, 8);
+    put(elf, 0, 4); put(elf, 64, 2); put(elf, 56, 2); put(elf, 1, 2); put(elf, 0, 2); put(elf, 0, 2); put(elf, 0, 2);
+    put(elf, 1, 4); put(elf, 5, 4); put(elf, 0, 8); put(elf, kAt, 8); put(elf, kAt, 8);
+    put(elf, kHeaders + code.size(), 8); put(elf, kHeaders + code.size(), 8); put(elf, 0x1000, 8);
+    elf.append_range(code);
+    return elf;
+}
+
+// Says `tick` every 10 ms, for as long as it runs.
+std::vector<std::byte> ticking_program() {
+    std::vector<std::byte> code;
+    const auto bytes = [&](std::initializer_list<int> list) {
+        for (const int b : list) code.push_back(static_cast<std::byte>(b));
+    };
+    const auto set = [&](int opcode, std::uint32_t value) {
+        bytes({opcode});
+        put(code, value, 4);
+    };
+    constexpr int eax = 0xb8, edx = 0xba, esi = 0xbe, edi = 0xbf;
+    bytes({0x48, 0x81, 0xec, 0x80, 0, 0, 0});                                   // sub rsp, 128
+    bytes({0x48, 0xc7, 0x04, 0x24, 0, 0, 0, 0});                                // mov qword [rsp], 0 (seconds)
+    bytes({0x48, 0xc7, 0x44, 0x24, 0x08});                                      // mov qword [rsp + 8], 10'000'000 (ns)
+    put(code, 10'000'000, 4);
+    const auto loop = code.size();
+    set(eax, 1); set(edi, 1);
+    bytes({0x48, 0x8d, 0x35});                                                  // lea rsi, [rip + text]
+    put(code, 0, 4);
+    const auto from = code.size();
+    set(edx, 5); bytes({0x0f, 0x05});                                           // write(1, "tick\n", 5)
+    set(eax, 35); bytes({0x48, 0x89, 0xe7}); set(esi, 0); bytes({0x0f, 0x05});   // nanosleep(rsp, 0)
+    bytes({0xe9});                                                              // jmp loop
+    put(code, static_cast<std::uint32_t>(loop - (code.size() + 4)), 4);
+    const auto distance = static_cast<std::uint32_t>(code.size() - from);
+    for (std::size_t i = 0; i < 4; ++i) code[from - 4 + i] = static_cast<std::byte>(distance >> (8 * i));
+    for (const char c : std::string_view("tick\n")) code.push_back(static_cast<std::byte>(c));
+    return linux_program(code);
+}
+
 // A static x86_64 program of Linux: says it is ready, reads a line, says it back, powers off.
 std::vector<std::byte> first_program() {
-    constexpr std::uint64_t kAt = 0x400000, kHeaders = 64 + 56;
     std::vector<std::byte> code;
     const auto bytes = [&](std::initializer_list<int> list) {
         for (const int b : list) code.push_back(static_cast<std::byte>(b));
@@ -234,15 +276,7 @@ std::vector<std::byte> first_program() {
         for (std::size_t i = 0; i < 4; ++i) code[from - 4 + i] = static_cast<std::byte>(distance >> (8 * i));
         for (const char c : text) code.push_back(static_cast<std::byte>(c));
     }
-
-    std::vector<std::byte> elf;
-    put(elf, 0x00010102464c457full, 8); put(elf, 0, 8);
-    put(elf, 2, 2); put(elf, 62, 2); put(elf, 1, 4); put(elf, kAt + kHeaders, 8); put(elf, 64, 8); put(elf, 0, 8);
-    put(elf, 0, 4); put(elf, 64, 2); put(elf, 56, 2); put(elf, 1, 2); put(elf, 0, 2); put(elf, 0, 2); put(elf, 0, 2);
-    put(elf, 1, 4); put(elf, 5, 4); put(elf, 0, 8); put(elf, kAt, 8); put(elf, kAt, 8);
-    put(elf, kHeaders + code.size(), 8); put(elf, kHeaders + code.size(), 8); put(elf, 0x1000, 8);
-    elf.append_range(code);
-    return elf;
+    return linux_program(code);
 }
 
 // An initramfs (cpio, "newc") that holds `init`.
@@ -298,6 +332,41 @@ std::string over_loopback(std::string_view sent) {
     return back;
 }
 
+constexpr int kFiles = 1000;
+constexpr std::size_t kLarge = 64u << 20;
+
+// How long `what` takes, in milliseconds.
+long long timed(const std::function<void()>& what) {
+    const auto from = std::chrono::steady_clock::now();
+    what();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
+}
+
+// Reads what was put into the directory given, and writes as much into the one it works in.
+std::string speed() {
+    std::string block(1u << 20, 'x');
+    std::size_t read_small = 0, read_large = 0;
+    const auto small_in = timed([&] {
+        for (int i = 0; i < kFiles; ++i) read_small += static_cast<std::size_t>(std::ifstream(std::format("/data/many/{}", i)).read(block.data(), 4096).gcount());
+    });
+    const auto large_in = timed([&] {
+        std::ifstream in("/data/large", std::ios::binary);
+        while (in.read(block.data(), static_cast<std::streamsize>(block.size())) || in.gcount()) read_large += static_cast<std::size_t>(in.gcount());
+    });
+    std::error_code ignored;
+    std::filesystem::create_directory("/work/many", ignored);
+    const auto small_out = timed([&] {
+        for (int i = 0; i < kFiles; ++i) std::ofstream(std::format("/work/many/{}", i)) << std::string_view(block).substr(0, 4096);
+    });
+    const auto large_out = timed([&] {
+        std::ofstream out("/work/large", std::ios::binary);
+        for (std::size_t written = 0; written < kLarge; written += block.size()) out << block;
+    });
+    return std::format("speed: {} files of 4 KiB read in {} ms and written in {} ms, {} MiB read in {} ms and written in {} ms; {}",
+                       kFiles, small_in, small_out, kLarge >> 20, large_in, large_out,
+                       read_small == 4096u * kFiles && read_large == kLarge ? "whole" : "short");
+}
+
 // This test image as the first program of a machine: it says what it finds over its standard output, which is the
 // control port there, reads a line of it and ends with status 7.
 child first_guest{"first-guest", [](std::vector<std::string>) {
@@ -331,12 +400,13 @@ child first_guest{"first-guest", [](std::vector<std::string>) {
     std::ifstream mounts("/proc/self/mounts");
     for (std::string line; std::getline(mounts, line);)
         if (line.contains(" / ")) say("root " + line.substr(0, line.find(' ', line.find(" / ") + 3)));
+    say(speed());
     say("done");
     return 7;
 }};
 
-const capability kvm{"kvm", {.path = {"/dev/kvm"}}};
-const capability provider{"kvm-provider", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
+// Set where this system has processors to give: KVM, or the Windows Hypervisor Platform.
+const capability provider{"processors", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
 const capability a_loader{"okrun", {.env = {{"MVM_E2E_OKRUN", "*"}}}};
 const capability an_image{"ok-image", {.env = {{"MVM_E2E_IMAGE", "*"}}}};
@@ -459,7 +529,7 @@ UTest Program__WhatCannotBeRunIsSaid{"Program.WhatCannotBeRunIsSaid", tag{"progr
     expect(why.contains("`no-such-kernel`"));
 }};
 
-UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, clause{"MVM-PROGRAM-LINUX"}, kvm, provider, a_linux, [] {
+UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, clause{"MVM-PROGRAM-LINUX"}, provider, a_linux, [] {
     const Scratch scratch;
     kept(scratch.at / "initrd", initramfs(first_program()));
     os::process::spawn_options options;
@@ -496,11 +566,14 @@ UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, cl
 }};
 
 UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheLoader", tag{"program"}, clause{"MVM-FIRST-PROGRAM"},
-                                               kvm, provider, a_linux, a_loader, an_image, [] {
+                                               provider, a_linux, a_loader, an_image, [] {
     const Scratch scratch;
     for (const std::string_view name : {"first", "given", "work"}) std::filesystem::create_directory(scratch.at / name);
     std::filesystem::copy_file(std::getenv("MVM_E2E_IMAGE"), scratch.at / "first" / "image.oke");
     std::ofstream(scratch.at / "given" / "note") << "given to the machine\n";
+    std::filesystem::create_directory(scratch.at / "given" / "many");
+    for (int i = 0; i < kFiles; ++i) std::ofstream(scratch.at / "given" / "many" / std::to_string(i)) << std::string(4096, 'x');
+    std::ofstream(scratch.at / "given" / "large", std::ios::binary) << std::string(kLarge, 'x');
     std::ofstream(scratch.at / "first" / "first") << "place given ro /data\n"
                                                     "place work rw /work\n"
                                                     "memory 16777216 /scratch\n"
@@ -553,6 +626,8 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
     expect(eq(status->code, 0));
 
     const auto said = router.control;
+    if (const auto at = said.find("speed: "); at != std::string::npos) std::println("{}", said.substr(at, said.find('\n', at) - at));
+    expect(said.contains("; whole\n")) << said;
     for (const std::string_view line : {"typed typed at it", "cwd /work", "variable GREETING=hello there", "Uid:\t1000", "Gid:\t1000",
                                         "note given to the machine", "group 0::/first/openkal.program",
                                         "writes false true true false", "loopback there and back", "unit true",
@@ -563,4 +638,52 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
     std::string made;
     std::getline(std::ifstream(scratch.at / "work" / "made"), made);
     expect(eq(made, std::string("from inside")));
+}};
+
+UTest Program__ALinuxIsPausedResumedAndTurnedOff{"Program.ALinuxIsPausedResumedAndTurnedOff", tag{"program"}, clause{"MVM-LINUX-PAUSE"},
+                                                  provider, a_linux, [] {
+    const Scratch scratch;
+    auto initrd = kept(scratch.at / "initrd", initramfs(ticking_program()));
+    auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
+    expect(fatal(kernel.has_value()));
+    Router router{{"serve", "--provider", std::getenv("MVM_E2E_PROVIDER")}};
+    router.welcome();
+    router.open(7, "machine/console");
+    std::array<kal_handle, 2> handles {kal_handle{kal::kind::file, kernel->handle()}, kal_handle{kal::kind::file, initrd.handle()}};
+    router.call(1, "machine/start", Fields{{"memory", "268435456"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"},
+                                           {"initial-files", "1"}}, handles);
+    expect(fatal(eq(reason_of(router.await(Kind::reply, 1)), std::string("reply"))));
+    const auto ticks = [&] {
+        std::size_t n = 0;
+        for (auto at = router.console.find("tick"); at != std::string::npos; at = router.console.find("tick", at + 1)) ++n;
+        return n;
+    };
+    // Reads until the console has said `tick` so often; false when the machine ended first.
+    const auto ticked = [&](std::size_t n) {
+        while (ticks() < n)
+            if (const auto f = router.next(); !f || f->is(Kind::event)) return false;
+            else if (f->is(Kind::stream_data)) router.console += f->payload;
+        return true;
+    };
+    expect(fatal(ticked(3))) << router.console;
+    router.call(2, "machine/pause");
+    expect(eq(reason_of(router.await(Kind::reply, 2)), std::string("reply")));
+    const auto at_pause = ticks();
+    // A second in which a running machine says about a hundred; then a call that is answered at once, so that
+    // whatever was said before the answer has arrived.
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    router.call(3, "machine/nothing");
+    expect(reason_of(router.await(Kind::reply, 3)).starts_with("not-found"));
+    expect(le(ticks() - at_pause, 2u)) << "said while paused";
+    router.call(4, "machine/resume");
+    expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));
+    expect(ticked(at_pause + 10)) << router.console;
+    router.call(5, "machine/power-off");
+    expect(eq(reason_of(router.await(Kind::reply, 5)), std::string("reply")));
+    const auto ended = router.await(Kind::event, 0);
+    expect(fatal(ended.has_value()));
+    expect(eq(openbus::open_envelope(ended->payload)->fields.value("how"), std::string("stopped")));
+    const auto status = router.program.wait();
+    expect(fatal(status.has_value()));
+    expect(eq(status->code, 5));
 }};

@@ -13,8 +13,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const capability kvm{"kvm", {.path = {"/dev/kvm"}}};
-const capability provider{"kvm-provider", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
+// Set where this system has processors to give: KVM, or the Windows Hypervisor Platform.
+const capability provider{"processors", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
 const capability a_root{"linux-root", {.path = {"/bin/sh"}}};
 const capability a_compiler{"gcc", {.path = {"/usr/bin/gcc"}}};
@@ -155,7 +155,7 @@ void make_tree(const fs::path& root) {
 }  // namespace
 
 UTest Share__ATreeIsFoundIdenticalAndChangesReachIt{"Share.ATreeIsFoundIdenticalAndChangesReachIt", tag{"share"}, clause{"MVM-SHARE-SAME"},
-                                                    kvm, provider, a_linux, a_root, [] {
+                                                    provider, a_linux, a_root, [] {
     const Scratch scratch;
     const auto tree = scratch.dir("tree"), out = scratch.dir("out"), work = scratch.dir("work");
     make_tree(tree);
@@ -197,7 +197,7 @@ UTest Share__ATreeIsFoundIdenticalAndChangesReachIt{"Share.ATreeIsFoundIdentical
     expect(eq(here(std::format("cd '{}' && sha256sum -c --quiet big.sum", work)).status, 0));
 }};
 
-UTest Share__AReadOnlyShareRefusesWrites{"Share.AReadOnlyShareRefusesWrites", tag{"share"}, clause{"MVM-SHARE-READ-ONLY"}, kvm, provider,
+UTest Share__AReadOnlyShareRefusesWrites{"Share.AReadOnlyShareRefusesWrites", tag{"share"}, clause{"MVM-SHARE-READ-ONLY"}, provider,
                                          a_linux, a_root, [] {
     const Scratch scratch;
     const auto kept = scratch.dir("kept");
@@ -221,8 +221,7 @@ UTest Share__AReadOnlyShareRefusesWrites{"Share.AReadOnlyShareRefusesWrites", ta
     expect(eq(here(listed).out, before.out)) << "nothing changed";
 }};
 
-UTest Share__ACompilerOfThisSystemCompilesInIt{"Share.ACompilerOfThisSystemCompilesInIt", tag{"share"}, clause{"MVM-SHARE-COMPILE"}, kvm,
-                                               provider, a_linux, a_root, a_compiler, [] {
+UTest Share__ACompilerOfThisSystemCompilesInIt{"Share.ACompilerOfThisSystemCompilesInIt", tag{"share"}, clause{"MVM-SHARE-COMPILE"}, provider, a_linux, a_root, a_compiler, [] {
     const Scratch scratch;
     const auto app = scratch.dir("app");
     for (int i = 1; i <= 80; ++i)
@@ -257,8 +256,7 @@ UTest Share__ACompilerOfThisSystemCompilesInIt{"Share.ACompilerOfThisSystemCompi
                                 << (nested ? ", on a processor that is a machine's" : "");
 }};
 
-UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfterAnother", tag{"share"}, clause{"MVM-SHARE-MANY"}, kvm,
-                                               provider, a_linux, a_root, [] {
+UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfterAnother", tag{"share"}, clause{"MVM-SHARE-MANY"}, provider, a_linux, a_root, [] {
     const Scratch scratch;
     const auto many = scratch.dir("many");
     for (int d = 0; d < 100; ++d) {

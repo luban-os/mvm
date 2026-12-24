@@ -18,8 +18,8 @@ namespace os = mcpplibs::os;
 
 namespace {
 
-const capability kvm{"kvm", {.path = {"/dev/kvm"}}};
-const capability provider{"kvm-provider", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
+// Set where this system has processors to give: KVM, or the Windows Hypervisor Platform.
+const capability provider{"processors", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
 const capability a_sample{"openarch-kernel", {.env = {{"MVM_E2E_OPENARCH", "*"}}}};
 
@@ -162,7 +162,7 @@ std::string last_lines(const std::string& text) { return text.substr(text.size()
 }  // namespace
 
 UTest Kvm__ALinuxStartsItsFirstProgramAndPowersOff{"Kvm.ALinuxStartsItsFirstProgramAndPowersOff", tag{"kvm"}, clause{"MVM-KVM-LINUX"},
-                                                   kvm, provider, a_linux, [] {
+                                                   provider, a_linux, [] {
     const auto kernel = file(std::getenv("MVM_E2E_KERNEL"));
     const auto files = initramfs(program("mvm: the first program runs\n"));
     MachineSpec spec{.processors = 2, .memory_bytes = 256ull << 20,
@@ -175,7 +175,7 @@ UTest Kvm__ALinuxStartsItsFirstProgramAndPowersOff{"Kvm.ALinuxStartsItsFirstProg
     std::println("first program after {:.0f} ms ({} port accesses), ended after {:.0f} ms", ran.marker_ms, ran.at_marker.port_accesses, ran.ms);
 }};
 
-UTest Kvm__OpenarchsSampleKernelRuns{"Kvm.OpenarchsSampleKernelRuns", tag{"kvm"}, clause{"MVM-KVM-MULTIBOOT"}, kvm, provider, a_sample, [] {
+UTest Kvm__OpenarchsSampleKernelRuns{"Kvm.OpenarchsSampleKernelRuns", tag{"kvm"}, clause{"MVM-KVM-MULTIBOOT"}, provider, a_sample, [] {
     const auto kernel = file(std::getenv("MVM_E2E_OPENARCH"));
     // It reads no ACPI: it writes the word of QEMU's machines to the port beside the register's (openhal §8.8).
     const auto ran = run({.memory_bytes = 128ull << 20, .kernel = {.boot = Boot::multiboot}}, {kernel, {}}, "switch ok\n");
