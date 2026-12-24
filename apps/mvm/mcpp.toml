@@ -21,13 +21,13 @@ discover = ["tests/**/*.cpp"]
 
 [dependencies]
 luban.mvm = { path = "../.." }
-openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "6d2028789f0764d66e1e74a5f6ea358bd94aacc5" }
+openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "ed82f44845f5e1417c70f2066e722ba3034ec18b" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "df57ce1b8a55208d4ff9ac5306e197478541e5dc" }
-openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "d2280367811cbc5999d827f6d8f5953248e19b8d" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "673ce3d2b50e810e4f4f7b2b7483e67cf59639a0" }
+openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
 # A shared directory is answered by xfs's file service.
-luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "89fb26b75fda125ccdf5ea4bae3d8335b442f921" }
+luban.xfs-serve = { git = "https://github.com/luban-os/xfs.git", rev = "a4981d6755166563db486a7116494d723fc6538b" }
 mcpplibs.os = "0.4.22"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
