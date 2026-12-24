@@ -34,6 +34,8 @@ bash tools/ci/run.sh "$images" 2>&1 | tee "$work/run.txt" || status=1
 # They give the machine this system's `/` as its root and run its shell and compiler inside.
 expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites '
 expected+='Share.ATreeIsFoundIdenticalAndChangesReachIt Share.ManyFilesAreOpenedOneAfterAnother '
+# It counts the ended programs nobody waited for, which this system does not keep.
+expected+='Program.ARefusedStartLeavesNoProvider '
 for skipped in $(sed -n 's/^ *skip \([^ ]*\) .*/\1/p' "$work/run.txt" | sort -u); do
   case "$expected" in
     *" $skipped "*) ;;
