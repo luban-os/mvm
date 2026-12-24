@@ -489,7 +489,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
 
     std::vector<Slot> slots;
     for (std::size_t i = 0; i < chosen.size(); ++i) slots.push_back(slot_of(i, offered[chosen[i]].second.window));
-    const auto start = load(spec, images, slots, memory);
+    const auto start = load(spec, images, slots, memory, hello->counter_hz);
     if (!start) {
         kal_close(carried);
         return std::unexpected(Reasons{start.error()});

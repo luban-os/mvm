@@ -10,7 +10,8 @@ nor a file service: they are handed to it.
   Linux takes as its first root.
 - `load` places a kernel in a memory with what it is told about the machine: a Linux's command line, initial
   files and memory with boot parameters and ACPI tables on x86_64 or a device tree on arm64, or the multiboot
-  information.
+  information. Told how often a second the time stamp counter counts, it adds `tsc_early_khz=` to an x86_64
+  Linux's command line that has none; `Machine::start` tells it what the provider said.
 - `Machine::start(spec, images, parts)` makes and runs one: `parts` is a connection to a processors'
   provider (openhal §9.9), the devices (`openhal::device::Device`) and where the serial port's bytes go.
   It gives a running machine or every reason there is none.

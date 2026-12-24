@@ -3,6 +3,7 @@
 export module luban.mvm.program.net;
 
 import std;
+import luban.mvm;
 import luban.mvm.program.options;
 import openhal.device;
 import openhal.net.user;
@@ -50,10 +51,7 @@ constexpr openhal::virtio::Net::Address kCard{0x52, 0x54, 0x00, 0x12, 0x34, 0x56
 }  // namespace
 
 std::string with_address(std::string command_line) {
-    for (const auto word : std::views::split(command_line, ' '))
-        if (std::string_view(word).starts_with("ip=")) return command_line;
-    if (!command_line.empty()) command_line += ' ';
-    return command_line + "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:10.0.2.3";
+    return unless_said(std::move(command_line), "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:10.0.2.3");
 }
 
 NetworkCard::NetworkCard(openhal::net::user::Options options)

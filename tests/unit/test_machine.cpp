@@ -62,6 +62,13 @@ public:
 
     // ── as the guest ──
 
+    // The string whose address the four bytes at `pointer` hold.
+    std::string text_at(std::uint64_t pointer) const {
+        std::uint32_t address = 0;
+        std::memcpy(&address, memory_.data() + pointer, sizeof address);
+        return reinterpret_cast<const char*>(memory_.data() + address);
+    }
+
     std::uint64_t read(std::uint64_t address, std::uint32_t size = 4) {
         for (const auto& r : registers)
             if (r.address == address && r.kind == cpu::RegisterKind::read) return word(r.offset).load();
@@ -313,6 +320,25 @@ UTest Machine__ItIsMadeAsAskedAndRuns{"Machine.ItIsMadeAsAskedAndRuns", tag{"mac
 }};
 
 // A machine may have more devices than the interrupt controller has lines for them: they share.
+// What the provider knows of its counter reaches the Linux that is started (openhal §9.9).
+UTest Machine__ALinuxIsToldWhatTheProviderKnows{"Machine.ALinuxIsToldWhatTheProviderKnows", tag{"machine"}, clause{"MVM-BOOT-LINUX"}, [] {
+    std::vector<std::byte> linux(1024 + 4096, std::byte{0});    // a bzImage with a 64-bit entry, at 16 MiB
+    for (const auto [at, value, size] : {std::array<std::uint64_t, 3>{0x1f1, 1, 1}, {0x201, 0x6a, 1}, {0x202, 0x53726448, 4},
+                                         {0x206, 0x020f, 2}, {0x236, 1, 2}, {0x258, 16u << 20, 8}, {0x260, 0x10000, 4}})
+        for (std::uint64_t i = 0; i < size; ++i) linux[at + i] = static_cast<std::byte>(value >> (8 * i));
+    Provider provider;
+    provider.hello.counter_hz = 3'000'000'000;
+    std::string line;
+    Case c {.asked = {.memory_bytes = kRam, .kernel = {.command_line = "quiet"}}, .devices = {},
+            .guest = [&](Provider& g) {
+                line = g.text_at(0x7000 + 0x228);
+                g.end(cpu::End::stopped, "read");
+            },
+            .before = {}};
+    expect(eq(how(run(provider, c, false, linux)), said(cpu::End::stopped, "read")));
+    expect(eq(line, std::string("quiet tsc_early_khz=3000000")));
+}};
+
 UTest Machine__DevicesShareLinesBeyondTheirNumber{"Machine.DevicesShareLinesBeyondTheirNumber", tag{"machine"}, clause{"MVM-DEVICES"}, [] {
     for (const auto count : {24uz, 65uz}) {
         Provider provider;

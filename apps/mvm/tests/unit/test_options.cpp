@@ -85,6 +85,9 @@ UTest Options__ALinuxIsGivenItsAddressUnlessTheCallerDid{"Options.ALinuxIsGivenI
     expect(eq(with_address(""), words));
     expect(eq(with_address("quiet ip=dhcp"), std::string("quiet ip=dhcp")));
     expect(eq(with_address("skip=1"), "skip=1 " + words));    // a word that only ends so is another
+    // What follows `--` is the first program's, not the kernel's.
+    expect(eq(with_address("quiet -- ip=dhcp"), "quiet " + words + " -- ip=dhcp"));
+    expect(eq(with_address("-- run"), words + " -- run"));
 }};
 
 UTest Options__WhatByHandMayReachIsDecidedByWhatWasSaid{"Options.WhatByHandMayReachIsDecidedByWhatWasSaid", tag{"program"},

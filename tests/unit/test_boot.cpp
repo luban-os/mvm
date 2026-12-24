@@ -106,6 +106,21 @@ UTest Boot__ALinuxIsToldAboutTheMachine{"Boot.ALinuxIsToldAboutTheMachine", tag{
     expect(eq(at(ram, l.start->descriptor_table + 16, 8), 0x00af9b000000ffffull));
 }};
 
+// Where the processors' provider knows how fast the time stamp counter counts, an x86_64 Linux is told.
+UTest Boot__ALinuxIsToldHowFastItsCounterCounts{"Boot.ALinuxIsToldHowFastItsCounterCounts", tag{"boot"}, clause{"MVM-BOOT-LINUX"}, [] {
+    const auto told = [](std::string said) {
+        Image ram(kRam);
+        const MachineSpec spec{.memory_bytes = kRam, .kernel = {.command_line = std::move(said)}};
+        const auto start = load(spec, {linux_kernel(), {}}, {}, openhal::device::Memory{ram}, 2'500'000'999);
+        expect(fatal(start.has_value())) << start.error_or("");
+        return std::string(reinterpret_cast<const char*>(ram.data() + at(ram, 0x7000 + 0x228)));
+    };
+    expect(eq(told("console=hvc0"), std::string("console=hvc0 tsc_early_khz=2500000")));
+    expect(eq(told("tsc_early_khz=1000 quiet"), std::string("tsc_early_khz=1000 quiet")));    // the caller's own
+    expect(eq(told("quiet -- -v"), std::string("quiet tsc_early_khz=2500000 -- -v")));
+    expect(eq(told(""), std::string("tsc_early_khz=2500000")));
+}};
+
 UTest Boot__ALinuxFindsItsDevicesInTheTables{"Boot.ALinuxFindsItsDevicesInTheTables", tag{"boot"}, clause{"MVM-BOOT-LINUX"}, [] {
     const auto l = loaded({.processors = 3, .memory_bytes = kRam}, linux_kernel(), {}, kSlots);
     expect(fatal(l.start.has_value()));

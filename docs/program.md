@@ -15,6 +15,9 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
   says where it is loaded. It is one for the processor that is there.
 - One processor and 512M unless said; a size takes `K`, `M` or `G`.
 - Without `--append`, a Linux is given `console=hvc0 reboot=k panic=-1`.
+- Where the processors' provider says how often a second the time stamp counter counts (the Windows one
+  does), an x86_64 Linux whose line has no `tsc_early_khz=` is told it: it cannot measure the counter where
+  each read of a timer chip leaves the guest.
 - The console is the program's input and output: a Linux's virtio console, and the serial port for what a
   kernel writes before it has drivers. A multiboot kernel reads the serial port. On a terminal the keys go
   to the kernel as they are and `Ctrl-]` turns the machine off.

@@ -17,6 +17,10 @@ enum class Boot : std::uint8_t {
 std::string_view name_of(Boot boot);
 constexpr bool of_linux(Boot boot) { return boot != Boot::multiboot; }    // whether what is started so is a Linux
 
+// A Linux's command line with `word`, a `key=value`, among what the kernel reads (before a `--`), unless a
+// word there says that key: the caller's own wins.
+std::string unless_said(std::string command_line, std::string_view word);
+
 // How the kernel in an image expects to be started, by the image itself. The error says what is missing
 // for the machine to start it.
 std::expected<Boot, std::string> recognize(std::span<const std::byte> image);
@@ -125,6 +129,23 @@ template <class Range, class Value>
 bool has(const Range& range, const Value& value) { return std::ranges::contains(range, value); }
 
 }  // namespace
+
+std::string unless_said(std::string command_line, std::string_view word) {
+    const auto key = word.substr(0, word.find('=') + 1);
+    std::size_t end = command_line.size();
+    for (const auto part : std::views::split(command_line, ' ')) {
+        const std::string_view said(part);
+        if (said == "--") {
+            end = static_cast<std::size_t>(said.data() - command_line.data());
+            break;
+        }
+        if (said.starts_with(key)) return command_line;
+    }
+    const bool spaced = end == 0 || command_line[end - 1] == ' ';
+    const bool more = end < command_line.size();
+    command_line.insert(end, std::format("{}{}{}", spaced ? "" : " ", word, more ? " " : ""));
+    return command_line;
+}
 
 std::string_view name_of(Boot boot) {
     switch (boot) {
