@@ -1,0 +1,49 @@
+# What needs the processor itself: met on a Linux with /dev/kvm, a processors' provider and kernels
+# (docs/build.md), by a run that says so with MTEST_HOST=linux-kvm.
+
+# with KVM, a Linux starts its first program on two processors and powers the machine off; no device's
+# registers cross the connection when it has no devices
+MVM-KVM-LINUX
+
+# with KVM, a kernel that is not Linux, started the multiboot way, runs
+MVM-KVM-MULTIBOOT
+
+# with KVM, `mvm run` runs a Linux whose console is this program's input and output
+MVM-PROGRAM-LINUX
+
+# with KVM, a Linux whose initial files are the loader alone runs an ok image as its first program: it finds the
+# places at their names and writes where it may and only there, has a working loopback, speaks over the control
+# port, runs as the user it is given with the files its own, and its status is said on the console
+MVM-FIRST-PROGRAM
+
+# with KVM, a Linux finds a shared tree of a few thousand files identical one by one -- contents, modes (those
+# openkal tells apart: executable or not), modification times, links -- and what it creates, writes, renames
+# and removes in one is so here
+MVM-SHARE-SAME
+
+# a directory shared to be read only refuses every way of writing it, also when the guest mounts it to be
+# written
+MVM-SHARE-READ-ONLY
+
+# this system's compiler, from its own root shared with the machine, compiles 80 files into a shared
+# directory in at most twice the time it takes outside -- six times where this system is a machine itself --
+# in the median of five runs, each against one outside made just before it
+MVM-SHARE-COMPILE
+
+# 100000 files opened one after another do not exhaust the program's descriptors
+MVM-SHARE-MANY
+
+# a Linux that is paused runs nothing until it is resumed, and is turned off from outside
+MVM-LINUX-PAUSE
+
+# with KVM, a Linux reaches by name what whoever started it opens for it, or what `--net` said, and nothing else:
+# ten connections at once, 200 MiB through one with its digest
+MVM-LINUX-NETWORK
+
+# with KVM, a Linux writes to its disks what is then in their files; a disk only read refuses, and one kept apart
+# leaves its file unchanged
+MVM-LINUX-DISKS
+
+# with KVM, a Linux finds a screen, keys, a pointer and a sound device: what it draws is given to the caller, and
+# it reads what the caller types and points at
+MVM-LINUX-DEVICES

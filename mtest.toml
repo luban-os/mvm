@@ -1,0 +1,21 @@
+# How the tests are run and judged (mcpplibs.mtest): the C++ program `mcpp test` builds (tests/unit)
+# and the requirements its cases meet. CI runs the set `full`, every case.
+
+[project]
+store = ".mtest"
+jobs  = 0
+
+[host]
+kind = "mcpp"
+args = ["--workspace"]
+
+[ledger.requirements]
+file     = "tests/ledgers/requirements.txt"
+evidence = "clauses"
+hosts    = ["linux"]
+
+# Met only where a kernel can run: the CI job `kvm` claims these, and fails when a case is skipped.
+[ledger.kvm]
+file     = "tests/ledgers/kvm.txt"
+evidence = "clauses"
+hosts    = ["linux-kvm"]

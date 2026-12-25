@@ -1,0 +1,5 @@
+target/
+compile_commands.json
+.mtest/
+.cache/
+mcpp.lock

@@ -1,0 +1,65 @@
+# mvm's requirements ([ledger.requirements] of mtest.toml): a case meets one by stating its clause and
+# passing.
+
+# a machine that cannot be given is refused before anything has started, with every reason and not the
+# first of them (openhal 9.4)
+MVM-REFUSED-BEFORE-START
+
+# the files a kernel starts with are made from names and bytes into the archive it unpacks them from, the
+# directories above them with them; names that cannot be files of one are refused
+MVM-INITIAL-FILES
+
+# how a kernel expects to be started is read from its image, for Linux and for kernels that are not; an
+# image that claims a way it cannot be started by is refused with what is missing
+MVM-BOOT-CONVENTIONS
+
+# a Linux is entered at its 64-bit entry with the boot parameters, the memory map, the command line, its
+# initial files and ACPI tables that name the machine's processors, devices and power controls (openhal 8)
+MVM-BOOT-LINUX
+
+# a Linux for arm64 is entered at its image's first byte in EL1 with a device tree that says its command line and
+# initial files, the memory, the processors and how they are started, the interrupt controller, the timer, the
+# devices and the machine's own registers (openhal 8)
+MVM-BOOT-LINUX-ARM64
+
+# a multiboot kernel is entered in 32-bit mode with the multiboot information (openhal 8.2)
+MVM-BOOT-MULTIBOOT
+
+# a device's registers are answered across the connection to the processors' provider; the guest's
+# notification arrives as an event and the device's interrupt is one; the interrupt's two registers are
+# answered without asking
+MVM-DEVICES
+
+# what a kernel writes to the serial port is given to the caller, and it reads what the caller gives
+MVM-SERIAL
+
+# a kernel reads the date in UTC from the machine's clock: a PC's on x86_64, a PL031 on arm64; it is told of either
+# where its machine is described
+MVM-CLOCK
+
+# how a machine ended is told: powered off, reset, crashed, stopped or a fault, and why
+MVM-ENDINGS
+
+# a machine is paused, resumed and turned off from any thread, and waits for what its caller watches
+MVM-CONTROL
+
+# `mvm run` starts the kernel its command line names, says what it did not understand, and ends with a
+# status that says how the machine ended
+MVM-PROGRAM-RUN
+
+# `mvm serve` is a node of openbus on the connection it is given: it offers its endpoints, starts the one
+# machine with the handles the call brings or refuses it with every reason, gives the console as a stream,
+# pauses, resumes and turns off, and tells how the machine ended
+MVM-PROGRAM-CONTROL
+
+# what may be slow is done on contexts of the machine's own, so that it holds back neither the other
+# devices nor a pause or a stop; what is given to contexts that have ended is dropped
+MVM-SLOW-WORK
+
+# what `mvm run --net` says is what a machine may reach: by the name or address it went by, and this computer only
+# by the ports of its loopback that were said; a Linux is given its address on its command line
+MVM-PROGRAM-NET
+
+# a machine's disks are files of this system, in the order they are said: one that cannot be used is a reason
+# before anything starts, and nothing of it is changed
+MVM-PROGRAM-DISKS

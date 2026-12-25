@@ -1,48 +1,45 @@
 # mvm
 
-A small virtual machine for every system: it gives a kernel the machine it runs on. The kernel can be
-Linux, or one of your own.
+A small virtual machine: it gives a kernel the machine it runs on, a Linux or one of your own.
 
-A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. C++23, on
-[openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal).
+A part of [Luban OS](https://github.com/luban-os/luban), and of use without it. C++23 modules over
+[openkal](https://github.com/openkal-org/openkal) and [openhal](https://github.com/openlifa/openhal): one image runs
+everywhere, and only the provider of the processors differs.
 
-> **Status: being designed.** There is no code yet. A prototype starts Linux in a third of a second and
-> runs a small kernel of our own, without qemu.
+> **Status: in development.** Every change starts a Linux on x86_64 with KVM and with the Windows Hypervisor Platform,
+> and on arm64 with KVM in an emulated machine. None was started on a Mac yet ([what runs where](docs/build.md)).
 
-## What it does
+```bash
+mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --share work=$PWD \
+        --disk root.img --net example.org:443      # inside: mount -t virtiofs work /mnt
+```
 
-| | |
+| Form | What it is |
 |---|---|
-| a machine | processors, memory, and the tables and registers a kernel expects to find |
-| start | Linux, or a kernel with a header that says how it is loaded |
-| devices | a console, random numbers, connections, shared directories; later a display, a network, a GPU |
-| control | start, pause, resume, power off; a machine that cannot be given is refused before it starts |
-
-## What it does not
-
-- It does not imitate other processors: a kernel runs on the processor that is there.
-- It does not know environments, versions of files or agents.
-- It is not an environment. [subos](https://github.com/luban-os/subos) describes one, and asks for a
-  machine when another kernel is wanted.
-
-## Its forms
-
-| Form | For |
-|---|---|
-| `mvm` | the program: one machine, one process, told what to do over a connection. What Luban uses, and what you use in a terminal |
+| `mvm` | the program: one machine, one process, run by hand or told over openbus |
 | `luban.mvm` | the library: a machine in your own process, for tests and tools |
 
-## Where it stands
+The processors come from a provider, `openhal-cpu` of [ohal](https://github.com/luban-os/ohal), a small program built for
+its system, beside `mvm`, on `PATH`, or named by `--provider`.
 
-```
-        luban ──> mvm (program)
-                   ├──> luban.mvm ──> openkal, openhal
-                   ├──> ohal       processors and virtual devices
-                   └──> xfs        what is in a shared directory
-```
+## What it is not
 
-Only [ohal](https://github.com/luban-os/ohal)'s back end for the processors differs between Linux, macOS
-and Windows.
+- Not an emulator: a kernel runs on the processor that is there.
+- Not an environment: it knows no versions of files and no agents. [subos](https://github.com/luban-os/subos) describes
+  what a program finds; a machine supports an environment that wants a kernel.
+
+## Documents
+
+[Architecture](docs/architecture.md) | [the program](docs/program.md) | [the library](docs/library.md) |
+[building, and tests with kernels](docs/build.md)
+
+## Build and test
+
+```bash
+xlings install                                  # the tools of .xlings.json
+mcpp test --workspace                           # natively
+mcpp test --workspace --target x86_64-openkal   # the same tests as an ok image
+```
 
 ## License
 
