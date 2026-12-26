@@ -1416,7 +1416,7 @@ std::string read_whole(const std::filesystem::path& at) {
 UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid", tag{"program"}, clause{"MVM-PROGRAM-DISKS"}, [] {
     const Scratch scratch;
     auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
-    std::ofstream(scratch.at / "disk", std::ios::binary) << std::string(kMiB, 'd');
+    for (const auto* disk : {"disk", "second"}) std::ofstream(scratch.at / disk, std::ios::binary) << std::string(kMiB, 'd');
     std::ofstream(scratch.at / "other", std::ios::binary) << "not what keeps changes";
     const auto ran = [&](std::string disk) {
         os::process::spawn_options options;
@@ -1443,8 +1443,9 @@ UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid"
     Router router{{"serve"}};
     router.welcome();
     auto disk = os::file::open(scratch.at / "disk", {.write = true});
+    auto more = os::file::open(scratch.at / "second", {});
     auto bad = os::file::open(scratch.at / "other", {.write = true});
-    expect(fatal(disk && bad));
+    expect(fatal(disk && more && bad));
     const auto start = [&](std::uint32_t channel, const Fields& asked, std::vector<kal_handle> disks) {
         kal_conn mine{}, theirs{};
         expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
@@ -1456,7 +1457,7 @@ UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid"
         kal_close(handles.back());
         return other;
     };
-    const kal_handle whole_disk{kal::kind::file, disk->handle()}, not_one{kal::kind::file, bad->handle()};
+    const kal_handle whole_disk{kal::kind::file, disk->handle()}, another{kal::kind::file, more->handle()}, not_one{kal::kind::file, bad->handle()};
     auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {whole_disk, not_one});
     expect(eq(reason_of(router.await(Kind::reply, 1)),
               std::string("denied: `the changes of disk 1`: the file is no qcow2 disk")));
@@ -1466,7 +1467,7 @@ UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid"
     second.join();
     // Two disks, one only read, are two block devices of the machine.
     Fields two{{"disks", "rw"}, {"disks", "ro"}, {"provider", "1"}};
-    auto third = start(3, two, {whole_disk, whole_disk});
+    auto third = start(3, two, {whole_disk, another});
     expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("reply")));
     router.call(4, "machine/power-off");
     expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));

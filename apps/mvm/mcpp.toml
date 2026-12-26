@@ -21,14 +21,14 @@ discover = ["tests/**/*.cpp"]
 
 [dependencies]
 luban.mvm = { path = "../.." }
-openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "21cf4cd24ef107c0f5acaf4a0f12dadcc9ceb737" }
+openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "1ef574dda4ed4587c9c56a3338cdec6a02206b8b" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67" }
-openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67" }
-openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67" }
-openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67" }
-openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32" }
+openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32" }
+openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32" }
+openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32" }
+openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
 # A shared directory is answered by xfs's file service.
 luban.xfs = { git = "https://github.com/luban-os/xfs.git", rev = "d3299ae927f221fb1314866e29c8fb01862e9472" }
@@ -42,7 +42,7 @@ mcpplibs.openkal-linux = ">=0.28.6, <0.29.0"
 mcpplibs.openkal-macos = ">=0.25.2, <0.26.0"
 
 [target.windows.dependencies]
-mcpplibs.openkal-windows = { git = "https://github.com/openkal-org/openkal-windows.git", rev = "ae835e9895000dc715efebd2eff42bddbddb5219" }
+mcpplibs.openkal-windows = { git = "https://github.com/openkal-org/openkal-windows.git", rev = "589d172111fd21ca33825e134ee9c887e0a7008b" }
 
 # The images' C library, runner and implementations: the group that holds openkal 0.27.4.
 [target.'cfg(os = "openkal")']
@@ -51,6 +51,6 @@ platform = "openkal-platform@0.33.14"
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
 # The person at a machine's screen and sound in the tests is a program, and the guest runs openhal's own checks.
-openlifa.openhal-conformance = { git = "https://github.com/openlifa/openhal.git", rev = "21cf4cd24ef107c0f5acaf4a0f12dadcc9ceb737" }
-openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67", default-features = false }
-openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "316e5b5b34e9f4e44246f2ce2e1745bfc3e33f67", default-features = false }
+openlifa.openhal-conformance = { git = "https://github.com/openlifa/openhal.git", rev = "1ef574dda4ed4587c9c56a3338cdec6a02206b8b" }
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32", default-features = false }
+openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "3b353c90e311060e4510a4558c538fc35ddf5f32", default-features = false }

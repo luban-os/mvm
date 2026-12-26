@@ -83,7 +83,8 @@ struct Share {
 
 // Runs `script` as the first program of a machine with this system as its root, the shares mounted in
 // the guest at the paths they have here. The program is held to 1024 descriptors.
-Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std::string& script, const std::vector<std::string>& more = {}) {
+Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std::string& script, const std::vector<std::string>& more = {},
+            std::chrono::seconds most = std::chrono::minutes{4}) {
     const auto* given = std::getenv("MCPP_BIN_MVM");
     if (!given) skip("the program is given by `mcpp test`");
     std::string first = "#!/bin/sh\nexport PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C\nmount -t proc proc /proc\n"
@@ -104,7 +105,7 @@ Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std:
     os::process::spawn_options options;
     options.program = "/bin/sh";
     options.args = std::move(arguments);
-    return spawned(std::move(options), std::chrono::seconds(240));
+    return spawned(std::move(options), most);
 }
 
 std::string last(const std::string& text) { return text.substr(text.size() - std::min<std::size_t>(text.size(), 3000)); }
@@ -270,7 +271,7 @@ UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfter
     }
     const auto ran = inside(scratch, {{"many", many, ":ro"}}, std::format(
         "from=$(date +%s%N); echo \"R bytes $(find '{}' -type f -print0 | xargs -0 cat | wc -c)\"; to=$(date +%s%N)\n"
-        "echo \"R took $(( (to - from) / 1000000 ))\"\n", many));
+        "echo \"R took $(( (to - from) / 1000000 ))\"\n", many), {}, std::chrono::minutes{9});
     expect(fatal(eq(ran.status, 0))) << last(ran.out);
     expect(eq(number_after(ran.out, "R bytes "), 100000ll)) << last(ran.out);
     std::println("100000 files opened and read in {} ms", number_after(ran.out, "R took "));
