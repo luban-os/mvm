@@ -138,13 +138,14 @@ UTest Options__ThisComputersAddressesAreTold{"Options.ThisComputersAddressesAreT
 
 UTest Options__DisksAreSaidInTheirOrder{"Options.DisksAreSaidInTheirOrder", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
     const auto command = said({"run", "--kernel", "k", "--disk", "system.img", "--disk", "C:\\data.img:ro", "--disk",
-                               "/srv/base.img:keep=/tmp/mine"});
+                               "/srv/base.img:keep=/tmp/mine", "--disk", "changes.qcow2:qcow2:ro"});
     expect(fatal(command.has_value())) << command.error_or("");
     const auto& disks = std::get<Run>(*command).disks;
-    expect(fatal(disks.size() == 3u));
+    expect(fatal(disks.size() == 4u));
     expect(disks[0].path == "system.img" && disks[0].write && disks[0].changes.empty());
     expect(disks[1].path == "C:\\data.img" && !disks[1].write && disks[1].changes.empty());
-    expect(disks[2].path == "/srv/base.img" && disks[2].write && disks[2].changes == "/tmp/mine");
+    expect(disks[2].path == "/srv/base.img" && disks[2].write && disks[2].changes == "/tmp/mine" && disks[2].format == "raw");
+    expect(disks[3].path == "changes.qcow2" && !disks[3].write && disks[3].format == "qcow2");
     for (const std::string_view wrong : {"", ":ro", "x:keep=", ":keep=y"})
-        expect(eq(why({"run", "--kernel", "k", "--disk", std::string(wrong)}), std::format("`{}` is not <file>[:ro|:keep=<file>]", wrong)));
+        expect(eq(why({"run", "--kernel", "k", "--disk", std::string(wrong)}), std::format("`{}` is not <file>[:qcow2][:ro|:keep=<file>]", wrong)));
 }};
