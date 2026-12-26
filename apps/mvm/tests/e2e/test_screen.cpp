@@ -2,6 +2,7 @@
 // providers that drive the monitors, the input devices and the sound card of a Linux (MVM_E2E_GUEST, a directory with ohal's
 // `openhal-display` and `openhal-audio` as static programs), and here their person is a program at displays and sound in memory.
 // What passes both ends has gone through all there is between: DRM and evdev, ALSA, the virtio devices, and `Screen` and `Speaker`.
+// A program with windows is one there as well, by osal's image upon the monitor (`osal.oke` and its `letter.oke`, in the same directory).
 import std;
 import luban.mvm;
 import luban.mvm.program.options;
@@ -9,6 +10,8 @@ import luban.mvm.program.parts;
 import luban.mvm.program.screen;
 import luban.mvm.program.speaker;
 import mcpplibs.mtest;
+import mcpplibs.os.channel;
+import mcpplibs.os.process;
 import openhal.audio.headless;
 import openhal.client.displays;
 import openhal.client.sound;
@@ -20,10 +23,14 @@ import openhal.display.headless;
 import openhal.link;
 import openhal.machine;
 import openhal.virtio;
+import openkal.conn;
+import openkal.fs;
+import openkal.types;
 
 using namespace mcpplibs::mtest;
 using namespace std::chrono_literals;
 namespace mvm = luban::mvm;
+namespace os = mcpplibs::os;
 namespace audio = openhal::audio;
 namespace client = openhal::client;
 namespace conformance = openhal::conformance;
@@ -112,6 +119,50 @@ child monitor_guest{"monitor-guest", [](std::vector<std::string>) {
     }
     std::cout << "end\n" << std::flush;
     return 0;
+}};
+
+// Starts `letter`, whose windows are had at a name, and gives whoever comes there an `osal` upon the monitor: what luban does for a
+// program of a machine. What letter says is said here, until the person has seen enough.
+std::string windows_shown() {
+    const std::string_view at = "/surfaces";
+    std::filesystem::create_directories(at);
+    const auto root = kal::fs::locate(at.data(), at.size());
+    kal_dir      directory{};
+    kal_listener listener{};
+    if (kal_fs_open_dir(root.base, at.data() + root.rest, at.size() - root.rest, &directory) != kal_ok) return "no directory";
+    const auto place = kal::conn::at(directory, "s", 1);
+    if (kal_conn_listen(kal::conn::messages_with_handles.bits, &place, &listener) != kal_ok) return "nobody can listen there";
+    const auto starts = [](std::string_view image, std::vector<std::string> words, std::vector<std::pair<std::string, std::string>> with, os::channel::endpoint* input) {
+        os::process::spawn_options options;
+        options.program        = std::format("/.first/{}", image);
+        options.args           = std::move(words);
+        for (auto& [name, value] : with) options.env.emplace_back(std::move(name), std::move(value));
+        options.input_channel  = input;
+        options.out            = options.err = os::process::stdio::inherit;
+        options.bound_lifetime = true;
+        return os::process::process::spawn(options);
+    };
+    auto letter = starts("letter.oke", {}, {{"OPENSAL", "local:/surfaces/s"}}, nullptr);
+    if (!letter) return "letter cannot be started: " + letter.error().message();
+    kal_conn one{};
+    if (kal_conn_accept(listener, &one) != kal_ok) return "letter asks for no windows";
+    auto given = os::channel::endpoint::adopt(one.h);
+    auto osal  = starts("osal.oke", {"--monitors"}, {{"OPENHAL_DISPLAY", "/.first/openhal-display"}}, &given);
+    given.close();
+    if (!osal) return "osal cannot be started: " + osal.error().message();
+    std::string enough;
+    std::getline(std::cin, enough);
+    return {};
+}
+child windows_guest{"windows-guest", [](std::vector<std::string>) -> int {
+    std::jthread{[] {
+        std::this_thread::sleep_for(60s);
+        std::cout << "failed nobody had seen enough after a minute\nend\n" << std::flush;
+        std::_Exit(1);
+    }}.detach();
+    if (const auto wrong = windows_shown(); !wrong.empty()) std::cout << "failed " << wrong << '\n';
+    std::cout << "end\n" << std::flush;
+    std::_Exit(0);
 }};
 
 struct Card {
@@ -219,7 +270,7 @@ std::string ran(std::string_view child, mvm::program::Screen* screen, mvm::progr
     const auto first = scratch.at / "first";
     std::filesystem::create_directory(first);
     std::filesystem::copy_file(std::getenv("MVM_E2E_IMAGE"), first / "image.oke");
-    for (const auto* one : {"openhal-display", "openhal-audio"}) std::filesystem::copy_file(std::filesystem::path{std::getenv("MVM_E2E_GUEST")} / one, first / one);
+    for (const auto* one : {"openhal-display", "openhal-audio", "osal.oke", "letter.oke"}) std::filesystem::copy_file(std::filesystem::path{std::getenv("MVM_E2E_GUEST")} / one, first / one);
     std::ofstream(first / "first") << "run /.first/image.oke\nrun --mtest-child\nrun " << child << '\n';
     const auto loader = mvm::program::contents(std::getenv("MVM_E2E_OKRUN"));
     const auto kernel = mvm::program::contents(std::getenv("MVM_E2E_KERNEL"));
@@ -336,6 +387,39 @@ UTest Screen__AMachinesMonitorIsADisplayOfOpenhals{"Screen.AMachinesMonitorIsADi
     });
     none_failed(said, 14);
     expect(said.contains("larger\n"));
+    screen->reset();
+}};
+
+// The person here writes in a window there, opens a menu with the other button, and a second window from it.
+UTest Screen__AProgramInAMachineHasWindows{"Screen.AProgramInAMachineHasWindows", tag{"screen"}, clause{"MVM-LINUX-SCREEN"}, processors, a_linux, a_loader, an_image, a_guest, [] {
+    display::Headless sat{{.lends = true, .paced = false}};
+    std::jthread      on;
+    auto screen = mvm::program::Screen::on(beside(sat, on, [](auto end, auto& b) { display::serve(end, b); }), {.width = 800, .height = 600});
+    expect(fatal(screen.has_value())) << screen.error_or("");
+    constexpr std::uint32_t kPaper = 0xfdf6e3;
+    const auto colour = [&](std::uint32_t x, std::uint32_t y) {
+        const auto seen = sat.sees(kWindow);
+        return seen && x < seen->width && y < seen->height ? seen->pixels[std::size_t{y} * seen->width + x] & 0xffffff : 0;
+    };
+    const auto strikes = [&](std::uint16_t code) { sat.types(kWindow, {{input::ev::key, code, 1}}), sat.types(kWindow, {{input::ev::key, code, 0}}); };
+    const auto presses = [&](std::uint16_t which, std::uint32_t x, std::uint32_t y) {
+        sat.points(kWindow, x * input::kAxisMost / 799, y * input::kAxisMost / 599);
+        sat.presses(kWindow, {{input::ev::key, which, 1}}), sat.presses(kWindow, {{input::ev::key, which, 0}});
+    };
+    // It types once the window is there; after that each thing it does follows what the program says of the one before.
+    std::jthread person{[&](std::stop_token over) {
+        while (!over.stop_requested() && colour(400, 300) != kPaper) std::this_thread::sleep_for(20ms);
+        if (!over.stop_requested()) std::this_thread::sleep_for(200ms), strikes(35);
+    }};
+    const auto said = ran("windows-guest", screen->get(), nullptr, [&](std::string_view line) -> std::string {
+        if (line == "typed h") strikes(23);
+        if (line == "typed i") presses(input::ev::right, 300, 200);
+        if (line == "a menu") presses(input::ev::left, 320, 212);
+        return line == "another window" ? "enough\n" : "";
+    });
+    person.request_stop(), person.join();
+    none_failed(said, 0);
+    expect(said.contains("typed h\ntyped i\na menu\nanother window\n")) << said;
     screen->reset();
 }};
 

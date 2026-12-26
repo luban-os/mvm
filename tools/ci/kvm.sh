@@ -31,6 +31,7 @@ found() {   # what, directory, find's expression
   echo "$file"
 }
 for one in openhal-display openhal-audio; do cp "$(found "$one of a machine" "$PWD/tests/guest/target" -type f -name "$one" -path '*/bin/*')" "$work/guest/"; done
+bash tools/ci/osal.sh "$work/guest"
 {
   echo "MVM_E2E_GUEST=$work/guest"
   if grep -q '^CONFIG_SND_VIRTIO=y' "$(dirname "$kernel")/config"; then echo "MVM_E2E_SOUND=1"; fi

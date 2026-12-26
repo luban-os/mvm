@@ -45,7 +45,8 @@ MVM-LINUX-NETWORK
 MVM-GIVEN
 
 # with KVM, the monitor and the input devices of a machine with `--display` hold what openhal asks of a display (§6, §7): in the
-# machine its check runs over ohal's `openhal-display --monitors`, and the person who sees, types, points and resizes is outside
+# machine its check runs over ohal's `openhal-display --monitors`, and the person who sees, types, points and resizes is outside.
+# A program with windows, an ok image, has them there by osal's image, and is typed to and clicked from outside
 MVM-LINUX-SCREEN
 
 # with KVM, the sound card of a machine with `--sound` holds what openhal asks of sound (§5), a tone it plays is heard outside as loud
