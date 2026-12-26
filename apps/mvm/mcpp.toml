@@ -24,11 +24,11 @@ luban.mvm = { path = "../.." }
 openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "e669531208edc7b393b167c2f84e92fdc8a6183d" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2" }
-openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2" }
-openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2" }
-openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2" }
-openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9" }
+openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9" }
+openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9" }
+openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9" }
+openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
 # A shared directory is answered by xfs's file service.
 luban.xfs = { git = "https://github.com/luban-os/xfs.git", rev = "dba188f7af6372eab7ae089516edf4942806057d" }
@@ -52,5 +52,5 @@ platform = "openkal-platform@0.33.14"
 mcpplibs.mtest = "0.11.6"
 # The person at a machine's screen and sound in the tests is a program, and the guest runs openhal's own checks.
 openlifa.openhal-conformance = { git = "https://github.com/openlifa/openhal.git", rev = "e669531208edc7b393b167c2f84e92fdc8a6183d" }
-openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2", default-features = false }
-openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "fe4b9d891539740cd79ee6c06cc6d4479b339ae2", default-features = false }
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9", default-features = false }
+openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9", default-features = false }
