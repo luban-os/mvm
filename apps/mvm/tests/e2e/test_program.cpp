@@ -1442,32 +1442,34 @@ UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid"
     // Over a connection the files come with the call: what is not one is said by the disk's place.
     Router router{{"serve"}};
     router.welcome();
-    auto disk = os::file::open(scratch.at / "disk", {.write = true});
-    auto more = os::file::open(scratch.at / "second", {});
-    auto bad = os::file::open(scratch.at / "other", {.write = true});
-    expect(fatal(disk && more && bad));
-    const auto start = [&](std::uint32_t channel, const Fields& asked, std::vector<kal_handle> disks) {
+    // Each start has the files opened anew, and nobody else has them: a disk is one machine's.
+    const auto start = [&](std::uint32_t channel, const Fields& asked, std::initializer_list<const char*> disks) {
         kal_conn mine{}, theirs{};
         expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
         std::thread other(pretend, theirs, std::string());
         std::vector<kal_handle> handles {kal_handle{kal::kind::file, kernel.handle()}};
-        handles.append_range(disks);
+        std::vector<os::file> files;
+        for (const std::string_view name : disks) {
+            auto file = os::file::open(scratch.at / name, {.write = name != "second"});
+            expect(fatal(file.has_value())) << name;
+            handles.push_back(kal_handle{kal::kind::file, file->handle()});
+            files.push_back(std::move(*file));
+        }
         handles.push_back(kal_handle{kal::kind::conn, mine.h});
         router.call(channel, "machine/start", asked, handles);
         kal_close(handles.back());
         return other;
     };
-    const kal_handle whole_disk{kal::kind::file, disk->handle()}, another{kal::kind::file, more->handle()}, not_one{kal::kind::file, bad->handle()};
-    auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {whole_disk, not_one});
+    auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {"disk", "other"});
     expect(eq(reason_of(router.await(Kind::reply, 1)),
               std::string("denied: `the changes of disk 1`: the file is no qcow2 disk")));
     first.join();
-    auto second = start(2, Fields{{"disks", "rw"}, {"disks", "sideways"}, {"provider", "1"}}, {whole_disk, whole_disk});
+    auto second = start(2, Fields{{"disks", "rw"}, {"disks", "sideways"}, {"provider", "1"}}, {"disk", "disk"});
     expect(reason_of(router.await(Kind::reply, 2)).starts_with("denied: `sideways` is not a way to have a disk"));
     second.join();
     // Two disks, one only read, are two block devices of the machine.
     Fields two{{"disks", "rw"}, {"disks", "ro"}, {"provider", "1"}};
-    auto third = start(3, two, {whole_disk, another});
+    auto third = start(3, two, {"disk", "second"});
     expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("reply")));
     router.call(4, "machine/power-off");
     expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));

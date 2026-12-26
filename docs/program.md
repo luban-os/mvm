@@ -63,7 +63,8 @@ with `mvm`.
 
 ## Disks
 
-Each `--disk` is a virtio-blk device, and a Linux names them `vda`, `vdb` and on in the order they are said.
+Each `--disk` is a virtio-blk device, and a Linux names them `vda`, `vdb` and on in the order they are said; each says its
+place in that order as its identity too, `disk0`, `disk1` (`/sys/block/vda/serial`).
 The file is the disk, byte for byte; it is written in place and keeps its size. With `:qcow2` it is a disk that takes the
 room of what was written to it: which part of that format is ohal's
 [disk format](https://github.com/luban-os/ohal/blob/main/docs/disk-format.md). The way a file is kept is said and never

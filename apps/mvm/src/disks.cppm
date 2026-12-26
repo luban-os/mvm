@@ -15,7 +15,8 @@ class Disks {
 public:
     using File = std::shared_ptr<openhal::disk::Place>;
     // The next disk, in the guest's order: `file` is the disk, and `changes` the file that keeps what is written where `asked`
-    // names one; an empty one is made such a disk. The error says why it cannot be a disk.
+    // names one; an empty one is made such a disk. The machine finds it by its identity, `disk<n>` from 0. The error says why it
+    // cannot be a disk.
     std::expected<void, std::string> add(const DiskAsked& asked, File file, File changes);
     void put(std::vector<openhal::machine::Device*>& devices) const;    // in their order
     std::size_t size() const { return disks_.size(); }
@@ -61,7 +62,8 @@ std::expected<void, std::string> Disks::add(const DiskAsked& asked, File file, F
     auto device = std::make_unique<openhal::virtio::Block>(
         size, !writes, [disk = *disk, move = openhal::virtio::Block::asking(**disk), run = contexts_->runner()](const openhal::machine::Transfer& t, openhal::machine::Moved moved) {
             run([disk, move, t, moved = std::move(moved)] { move(t, moved); });
-        });
+        },
+        std::format("disk{}", disks_.size()));
     disks_.push_back({asked.path, writes, *std::move(disk), std::move(device)});
     return {};
 }
