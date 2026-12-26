@@ -1,5 +1,5 @@
 // luban.mvm.boot.arm64: a Linux for arm64 (its Documentation/arch/arm64/booting.rst) and the device tree that
-// tells it about the machine (openhal 0.6 §8.3, §8.4).
+// tells it about the machine (openhal §8.3, §8.4).
 export module luban.mvm.boot.arm64;
 
 import std;

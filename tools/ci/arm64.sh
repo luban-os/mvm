@@ -27,7 +27,7 @@ fetch vmlinuz-virt "$alpine/netboot-3.22.8/vmlinuz-virt" ebf299aa6829b15166008db
 fetch initramfs-virt "$alpine/netboot-3.22.8/initramfs-virt" 0f7da92ca19e6b87b8f0a250e3ce84cc8335c16b2369b18d96f68cc486d638b8
 fetch rootfs.tar.gz "$alpine/alpine-minirootfs-3.22.8-aarch64.tar.gz" 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
 fetch "okrun-$okrun.zip" "https://github.com/openkal-org/openkal-image/releases/download/$okrun/okrun-$okrun-linux-aarch64.zip" \
-  f6835d5ee138661a0938dcd80c052a16920a47a879e39f7776d8de6b680e295f
+  541792289351e946d5f6a60bb952ef5a66f233494c81fec22918612b9b14dc2b
 
 # The newest file called $2 beneath $1's programs.
 built() {

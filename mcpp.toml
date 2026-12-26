@@ -30,7 +30,7 @@ discover = ["tests/**/*.cpp"]
 # The processors' conversation and the devices are openhal's; the only system interface is openkal, one
 # implementation for each system, and the loader's in an ok image.
 [dependencies]
-openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "6459665b616d2f55ad907c8d35cb93a812034aff" }    # 0.6.0, until it is indexed
+openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "e669531208edc7b393b167c2f84e92fdc8a6183d" }    # 0.7.0, until it is indexed
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
 [target.linux.dependencies]
@@ -40,7 +40,7 @@ mcpplibs.openkal-linux = ">=0.28.6, <0.29.0"
 mcpplibs.openkal-macos = ">=0.25.2, <0.26.0"
 
 [target.windows.dependencies]
-mcpplibs.openkal-windows = ">=0.24.3, <0.25.0"
+mcpplibs.openkal-windows = { git = "https://github.com/openkal-org/openkal-windows.git", rev = "22b8d0c1ea6a503556b52e9049295235e2e6d78e" }
 
 # The images' C library, runner and implementations: the group that holds openkal 0.27.4.
 [target.'cfg(os = "openkal")']
@@ -48,4 +48,4 @@ platform = "openkal-platform@0.33.14"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
-mcpplibs.os = "0.4.22"    # the tests start the processors' provider
+mcpplibs.os = "0.4.24"    # the tests start the processors' provider

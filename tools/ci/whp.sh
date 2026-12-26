@@ -16,7 +16,7 @@ provider=$(find "$work/ohal/target" -type f -name openhal-cpu.exe -path '*/bin/*
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 curl -fsSL --retry 5 --retry-all-errors -o "$work/okrun.zip" \
   "https://github.com/openkal-org/openkal-image/releases/download/$okrun/okrun-$okrun-linux-x86_64.zip"
-bash tools/ci/checked.sh "$work/okrun.zip" ade50eb2c93b9924f11735e3dc9eb57f608a7049bc88656d87e616cca72f1391
+bash tools/ci/checked.sh "$work/okrun.zip" 573c29b0214b4d120932d0f381612e2c9f72e2dc8805769044a2d8e16429568d
 # Windows' own tar reads a zip; Git Bash, where this runs, has no unzip.
 mkdir "$work/loader"
 "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/okrun.zip")" -C "$(cygpath -w "$work/loader")" \
@@ -26,13 +26,15 @@ export MVM_E2E_PROVIDER=$(cygpath -w "$provider")
 export MVM_E2E_KERNEL=$(cygpath -w "$kernel")
 export MVM_E2E_OKRUN=$(cygpath -w "$work/loader/okrun")
 export MVM_E2E_IMAGE=$(cygpath -w "$images/mvm-program-e2e.oke")
+export MVM_E2E_GUEST=$(cygpath -w "$images/programs/guest")
+if grep -q '^CONFIG_SND_VIRTIO=y' "$(dirname "$kernel")/config"; then export MVM_E2E_SOUND=1; fi
 export MVM_E2E_OPENARCH=$(cygpath -w "$images/programs/openarch-switch")
 
 status=0
 export RUN_LIMIT=600    # a machine that hangs is told apart from one that is slow
 bash tools/ci/run.sh "$images" 2>&1 | tee "$work/run.txt" || status=1
-# They give the machine this system's `/` as its root and run its shell and compiler inside.
-expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites '
+# They give the machine this system's `/` as its root and run its shell, its compiler and its driver of a card inside.
+expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites Card.ALinuxsProgramsHaveOne '
 expected+='Share.ATreeIsFoundIdenticalAndChangesReachIt Share.ManyFilesAreOpenedOneAfterAnother '
 # It counts the ended programs nobody waited for, which this system does not keep.
 expected+='Program.ARefusedStartLeavesNoProvider '

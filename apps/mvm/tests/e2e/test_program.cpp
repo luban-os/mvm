@@ -14,8 +14,9 @@ import mcpplibs.os.process;
 import mcpplibs.os.random;
 import openbus;
 import openhal.cpu;
-import openhal.device;
-import openhal.disk;
+import openhal.gpu;
+import openhal.machine;
+import openhal.disk.formats;
 import openhal.virtio;
 import openhal.virtio.gpu;
 import openhal.virtio.input;
@@ -30,10 +31,12 @@ import openkal.types;
 import luban.mvm;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
+import openhal.provider;
 
 using namespace mcpplibs::mtest;
 namespace os = mcpplibs::os;
 namespace cpu = openhal::cpu;
+namespace gpu = openhal::gpu;
 using openbus::Fields;
 using openbus::Frame;
 using openbus::Kind;
@@ -673,6 +676,21 @@ child disk_guest{"disk-guest", [](std::vector<std::string>) {
     return 0;
 }};
 
+// The first program of a machine one of whose shares is given directories while it runs: for each line it says what is there.
+child given_guest{"given-guest", [](std::vector<std::string>) {
+    for (std::string line; std::getline(std::cin, line);) {
+        std::set<std::string> names;
+        std::error_code error;
+        for (const auto& one : std::filesystem::directory_iterator("/given", error)) names.insert(one.path().filename().string());
+        std::string note;
+        std::getline(std::ifstream("/given/one/note"), note);
+        std::ofstream("/given/one/made") << line << '\n' << std::flush;
+        say_line(std::format("there: {}; note: {}", std::ranges::to<std::string>(std::views::join_with(names, ' ')), note));
+        if (line == "last") break;
+    }
+    return 0;
+}};
+
 // The first program of a machine whose connections are asked of who started it.
 child net_guest{"net-guest", [](std::vector<std::string>) {
     const std::string named = looked_up("files.test"), other = looked_up("other.test");
@@ -956,6 +974,61 @@ UTest Program__ARefusedStartLeavesNoProvider{"Program.ARefusedStartLeavesNoProvi
     }
 }};
 
+UTest Program__AGraphicsCardComesOverAConnection{"Program.AGraphicsCardComesOverAConnection", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
+    const Scratch scratch;
+    auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
+    Router router{{"serve"}};
+    router.welcome();
+    const auto say = [](kal_conn to, const gpu::Message& message) {
+        auto bytes = gpu::encode(message);
+        const kal_message out{sizeof(kal_message), bytes.data(), bytes.size(), nullptr, 0};
+        kal_uintptr sent = 0;
+        kal_conn_send(to, &out, &sent);
+    };
+    const auto pair = [] {
+        std::pair<kal_conn, kal_conn> ends;
+        expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &ends.first, &ends.second) == kal_ok));
+        return ends;
+    };
+    const auto gone = [](kal_conn from) {
+        std::array<char, 64> bytes;
+        kal_message in{sizeof(kal_message), bytes.data(), bytes.size(), nullptr, 0};
+        return kal_conn_recv(from, &in) == kal_err_closed;
+    };
+    // A provider that has no card is a reason, as every other: the machine is not made without one.
+    const auto start = [&](std::uint32_t channel, std::initializer_list<gpu::Message> first, bool with_processors) {
+        const auto [processors, machine] = pair();
+        const auto [card, theirs] = pair();
+        for (const auto& message : first) say(card, message);
+        std::thread pretended([end = processors] { pretend(end, ""); });
+        std::array<kal_handle, 3> handles{kal_handle{kal::kind::file, kernel.handle()}, {kal::kind::conn, machine.h}, {kal::kind::conn, theirs.h}};
+        router.call(channel, "machine/start", Fields{{"provider", "1"}, {"card", "1"}, {"owner", with_processors ? "0:0" : "nobody"}}, handles);
+        kal_close(handles[1]), kal_close(handles[2]);
+        const auto why = reason_of(router.await(Kind::reply, channel));
+        return std::tuple{why, card, std::move(pretended)};
+    };
+    namespace provider = openhal::provider;
+    const provider::Hello hello{.interfaces = {std::string(gpu::kInterface)}, .parts = {"render"}};
+    struct Said { std::initializer_list<gpu::Message> first; std::string reason; };
+    for (const auto& [first, reason] : {Said{{provider::Refused{{"no driver", "no card"}}}, "denied: no driver; no card"},
+                                        Said{{provider::Ended{"x"}}, "denied: the graphics cards' provider does not speak this protocol"},
+                                        Said{{provider::Hello{.interfaces = {"openhal.audio@0.7"}}}, "denied: the graphics cards' provider does not speak this protocol"},
+                                        Said{{hello, gpu::Takes{.commands = "virgl"}}, "denied: the graphics cards' provider takes no commands a machine has"}}) {
+        auto [why, card, pretended] = start(1, first, true);
+        expect(eq(why, reason));
+        expect(gone(card));
+        pretended.join();
+        kal::conn::close(card);
+    }
+    auto [why, card, pretended] = start(2, {hello, gpu::Takes{.format = 1, .registry = 0x404165, .extensions = {1}}}, true);
+    expect(eq(why, std::string("reply")));
+    router.call(3, "machine/power-off");
+    expect(router.await(Kind::reply, 3).has_value());
+    expect(gone(card)) << "it ends with the machine";
+    pretended.join();
+    kal::conn::close(card);
+}};
+
 UTest Program__WhatCannotBeRunIsSaid{"Program.WhatCannotBeRunIsSaid", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
     const auto ran = [](std::vector<std::string> arguments) {
         os::process::spawn_options options;
@@ -1080,6 +1153,70 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
     std::string made;
     std::getline(std::ifstream(scratch.at / "work" / "made"), made);
     expect(eq(made, std::string("from inside")));
+}};
+
+UTest Program__ARunningLinuxIsGivenDirectoriesAndLosesThem{"Program.ARunningLinuxIsGivenDirectoriesAndLosesThem", tag{"program"}, clause{"MVM-GIVEN"}, provider, a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    for (const std::string_view name : {"a", "b"}) {
+        std::filesystem::create_directory(scratch.at / name);
+        std::ofstream(scratch.at / name / "note") << "in " << name << '\n';
+    }
+    auto initrd = loader_for(scratch.at, "place given rw /given\n", "given-guest");
+    auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
+    expect(fatal(kernel.has_value()));
+    Router router{{"serve", "--provider", std::getenv("MVM_E2E_PROVIDER")}};
+    router.welcome();
+    router.open(7, "machine/console");
+    router.open(8, "machine/control");
+    std::array<kal_handle, 3> handles {kal_handle{kal::kind::file, kernel->handle()}, kal_handle{kal::kind::file, initrd.handle()},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "first").h}};
+    Fields asked {{"memory", "268435456"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"}, {"initial-files", "1"}};
+    asked.add("share", "first:ro").add("share", "given:several");    // which has no handle of its own
+    router.call(1, "machine/start", asked, handles);
+    kal_close(handles[2]);
+    expect(fatal(eq(reason_of(router.await(Kind::reply, 1)), std::string("reply"))));
+    std::uint32_t channel = 1;
+    const auto give = [&](std::string_view share, std::string_view name, std::string_view what) {
+        std::array<kal_handle, 1> with{kal_handle{kal::kind::dir, directory(scratch.at / what).h}};
+        router.call(++channel, "machine/give", Fields{{"share", std::string(share)}, {"name", std::string(name)}}, with);
+        kal_close(with[0]);
+        return reason_of(router.await(Kind::reply, channel));
+    };
+    const auto withdraw = [&](std::string_view name) {
+        router.call(++channel, "machine/withdraw", Fields{{"share", "given"}, {"name", std::string(name)}});
+        return reason_of(router.await(Kind::reply, channel));
+    };
+    const auto looks = [&](std::string_view word) {
+        router.control.clear();
+        router.send(Kind::stream_data, 8, std::format("{}\n", word), {}, 1);
+        while (!router.control.contains('\n')) {
+            const auto f = router.next();
+            if (!f || f->is(Kind::event)) break;
+            if (f->is(Kind::stream_data)) (f->channel == 7 ? router.console : router.control) += f->payload;
+        }
+        return router.control;
+    };
+    expect(eq(looks("first"), std::string("there: ; note: \n"))) << router.console;
+    expect(eq(give("given", "one", "a"), std::string("reply")));
+    expect(eq(give("given", "two", "b"), std::string("reply")));
+    expect(eq(looks("second"), std::string("there: one two; note: in a\n"))) << router.console;
+    expect(give("given", "one", "b").starts_with("taken: ")) << "a name is of one directory";
+    expect(give("given", "a/b", "b").starts_with("taken: ")) << "and is one";
+    expect(give("first", "three", "b").starts_with("not-found: ")) << "a share that is a directory is given none";
+    // One is taken back, and its name is another's.
+    expect(eq(withdraw("one"), std::string("reply")));
+    expect(withdraw("one").starts_with("not-found: "));
+    expect(eq(looks("third"), std::string("there: two; note: \n"))) << router.console;
+    expect(eq(give("given", "one", "b"), std::string("reply")));
+    expect(eq(looks("last"), std::string("there: one two; note: in b\n"))) << router.console;
+    expect(router.await(Kind::event, 0).has_value());
+    // What was written went to what the name was of then, and to nothing afterwards.
+    const auto made = [&](std::string_view what) {
+        std::string line;
+        std::getline(std::ifstream(scratch.at / what / "made"), line);
+        return line;
+    };
+    expect(eq(made("a"), std::string("second")) && eq(made("b"), std::string("last")));
 }};
 
 UTest Program__ALinuxIsPausedResumedAndTurnedOff{"Program.ALinuxIsPausedResumedAndTurnedOff", tag{"program"}, clause{"MVM-LINUX-PAUSE"},
@@ -1279,7 +1416,7 @@ std::string read_whole(const std::filesystem::path& at) {
 UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid", tag{"program"}, clause{"MVM-PROGRAM-DISKS"}, [] {
     const Scratch scratch;
     auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
-    std::ofstream(scratch.at / "disk", std::ios::binary) << std::string(kMiB, 'd');
+    for (const auto* disk : {"disk", "second"}) std::ofstream(scratch.at / disk, std::ios::binary) << std::string(kMiB, 'd');
     std::ofstream(scratch.at / "other", std::ios::binary) << "not what keeps changes";
     const auto ran = [&](std::string disk) {
         os::process::spawn_options options;
@@ -1299,37 +1436,40 @@ UTest Program__ADiskThatCannotBeUsedIsSaid{"Program.ADiskThatCannotBeUsedIsSaid"
     expect(ran((scratch.at / "none").string()).contains((scratch.at / "none").string()));
     const std::string other = (scratch.at / "other").string();
     expect(ran((scratch.at / "disk").string() + ":keep=" + other).contains(
-        std::format("`{}`: the file for changes is not one of openhal.disk's", other)));
+        std::format("`{}`: the file is no qcow2 disk", other)));
     expect(eq(read_whole(scratch.at / "other"), std::string("not what keeps changes"))) << "what is not one is left alone";
 
     // Over a connection the files come with the call: what is not one is said by the disk's place.
     Router router{{"serve"}};
     router.welcome();
-    auto disk = os::file::open(scratch.at / "disk", {.write = true});
-    auto bad = os::file::open(scratch.at / "other", {.write = true});
-    expect(fatal(disk && bad));
-    const auto start = [&](std::uint32_t channel, const Fields& asked, std::vector<kal_handle> disks) {
+    // Each start has the files opened anew, and nobody else has them: a disk is one machine's.
+    const auto start = [&](std::uint32_t channel, const Fields& asked, std::initializer_list<const char*> disks) {
         kal_conn mine{}, theirs{};
         expect(fatal(kal_conn_pair(kal::conn::messages_with_handles.bits, &mine, &theirs) == kal_ok));
         std::thread other(pretend, theirs, std::string());
         std::vector<kal_handle> handles {kal_handle{kal::kind::file, kernel.handle()}};
-        handles.append_range(disks);
+        std::vector<os::file> files;
+        for (const std::string_view name : disks) {
+            auto file = os::file::open(scratch.at / name, {.write = name != "second"});
+            expect(fatal(file.has_value())) << name;
+            handles.push_back(kal_handle{kal::kind::file, file->handle()});
+            files.push_back(std::move(*file));
+        }
         handles.push_back(kal_handle{kal::kind::conn, mine.h});
         router.call(channel, "machine/start", asked, handles);
         kal_close(handles.back());
         return other;
     };
-    const kal_handle whole_disk{kal::kind::file, disk->handle()}, not_one{kal::kind::file, bad->handle()};
-    auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {whole_disk, not_one});
+    auto first = start(1, Fields{{"disks", "keep"}, {"provider", "1"}}, {"disk", "other"});
     expect(eq(reason_of(router.await(Kind::reply, 1)),
-              std::string("denied: `the changes of disk 1`: the file for changes is not one of openhal.disk's")));
+              std::string("denied: `the changes of disk 1`: the file is no qcow2 disk")));
     first.join();
-    auto second = start(2, Fields{{"disks", "rw"}, {"disks", "sideways"}, {"provider", "1"}}, {whole_disk, whole_disk});
+    auto second = start(2, Fields{{"disks", "rw"}, {"disks", "sideways"}, {"provider", "1"}}, {"disk", "disk"});
     expect(reason_of(router.await(Kind::reply, 2)).starts_with("denied: `sideways` is not a way to have a disk"));
     second.join();
     // Two disks, one only read, are two block devices of the machine.
     Fields two{{"disks", "rw"}, {"disks", "ro"}, {"provider", "1"}};
-    auto third = start(3, two, {whole_disk, whole_disk});
+    auto third = start(3, two, {"disk", "second"});
     expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("reply")));
     router.call(4, "machine/power-off");
     expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));
@@ -1375,10 +1515,9 @@ UTest Program__ALinuxsDisksAreFilesHere{"Program.ALinuxsDisksAreFilesHere", tag{
     expect(read_whole(scratch.at / "a") == expected);
     expect(read_whole(scratch.at / "b") == second);
     expect(read_whole(scratch.at / "c") == third) << "the file under the changes is only read";
-    const auto under = os::file::open(scratch.at / "c");
-    const auto changes = os::file::open(scratch.at / "changes", {.write = true});
+    const auto under = openhal::disk::place_at(scratch.at / "c", false), changes = openhal::disk::place_at(scratch.at / "changes", true);
     expect(fatal(under && changes));
-    const auto over = openhal::disk::Overlay::over(kal_file{under->handle()}, kal_file{changes->handle()});
+    const auto over = openhal::disk::raw().open(*under, false, nullptr).and_then([&](auto base) { return openhal::disk::qcow2().open(*changes, true, std::move(base)); });
     expect(fatal(over.has_value())) << over.error_or("");
     std::array<std::byte, 16> read{};
     expect((*over)->read(0, read));
@@ -1403,7 +1542,7 @@ UTest Program__ALinuxFindsAScreenKeysAPointerAndSound{"Program.ALinuxFindsAScree
     std::uint32_t width = 0, height = 0;
     virtio::Input keyboard(virtio::Input::Kind::keyboard), pointer(virtio::Input::Kind::pointer);
     virtio::Sound sound;
-    virtio::Gpu screen(800, 600, [&](const openhal::device::Picture& picture, const openhal::device::Area&) {
+    virtio::Gpu screen(800, 600, [&](const openhal::machine::Picture& picture, const openhal::machine::Area&) {
         const std::size_t at = 300u * picture.stride + 4 * 400;    // the middle: blue, green, red
         if (drawn || at + 3 > picture.pixels.size() || picture.pixels[at] != std::byte{0} || picture.pixels[at + 1] != std::byte{0}
             || picture.pixels[at + 2] != std::byte{0xaa})
@@ -1411,8 +1550,8 @@ UTest Program__ALinuxFindsAScreenKeysAPointerAndSound{"Program.ALinuxFindsAScree
         drawn = true;
         width = picture.width, height = picture.height;
         machine->post([&] {
-            const std::array<openhal::device::InputEvent, 1> press{{{1, 30, 1}}}, release{{{1, 30, 0}}};
-            const std::array<openhal::device::InputEvent, 2> point{{{3, 0, 100}, {3, 1, 200}}};
+            const std::array<openhal::machine::InputEvent, 1> press{{{1, 30, 1}}}, release{{{1, 30, 0}}};
+            const std::array<openhal::machine::InputEvent, 2> point{{{3, 0, 100}, {3, 1, 200}}};
             expect(keyboard.give(press) && keyboard.give(release) && pointer.give(point));
         });
     });
