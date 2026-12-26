@@ -1,5 +1,5 @@
 // luban.mvm.machine: the running machine. The processors are a provider at the other end of a connection
-// (openhal 0.6 §9.9); the memory is a file with no name that both map; devices answer on one loop, which
+// (openhal §9.9); the memory is a file with no name that both map; devices answer on one loop, which
 // waits for the provider, for the guest's notifications and for what the caller watches, and uses no
 // processor time while none of them has anything.
 export module luban.mvm.machine;

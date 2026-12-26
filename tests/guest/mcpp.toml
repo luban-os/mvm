@@ -20,5 +20,5 @@ main = "src/audio.cpp"
 default = "gcc@16.1.0"
 
 [dependencies]
-openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9", default-features = false, features = ["monitors"] }
-openhal.audio   = { git = "https://github.com/luban-os/ohal.git", rev = "748c1f0b8059da4514cc81cf2d3b25d980de57a9", default-features = false, features = ["program"] }
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "91d3229d27fe481ff2f48560d07525ae96985944", default-features = false, features = ["monitors"] }
+openhal.audio   = { git = "https://github.com/luban-os/ohal.git", rev = "91d3229d27fe481ff2f48560d07525ae96985944", default-features = false, features = ["program"] }

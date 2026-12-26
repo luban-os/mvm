@@ -1,5 +1,5 @@
 // luban.mvm.boot: a kernel placed in a machine's memory with what it is told about the machine, by its boot
-// convention (openhal 0.6 §8.2): boot/x86.cppm and boot/arm64.cppm.
+// convention (openhal §8.2): boot/x86.cppm and boot/arm64.cppm.
 export module luban.mvm.boot;
 
 import std;

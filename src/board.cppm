@@ -1,4 +1,4 @@
-// luban.mvm.board: what a machine has where, besides its processors and memory (openhal 0.6 §8): the
+// luban.mvm.board: what a machine has where, besides its processors and memory (openhal §8): the
 // places of its devices, and the registers of its own -- a serial port for what a kernel says before it has
 // drivers, a clock that knows the date, and the places at which a kernel powers off, resets and says that it
 // panicked. Those are ports on x86_64; on arm64 they are in memory, and powering off and resetting are the
