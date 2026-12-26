@@ -2,7 +2,7 @@
 # The windows of a program in the machine the tests start: osal's images at the commit below, `osal.oke` and its `letter.oke`:
 # tools/ci/osal.sh <directory>.
 set -euo pipefail
-osal=93059e3f65c1cc74e87a9c84935a64a76dad6022
+osal=d8ef828c0d2f43b6714aa27b0eb61909ca84e59c
 into="$(cd "${1:?usage: osal.sh <directory>}" && pwd)"
 work="$(mktemp -d)"
 git init -q "$work"; cd "$work"
