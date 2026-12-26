@@ -4,7 +4,7 @@ import std;
 import luban.mvm;
 import mcpplibs.mtest;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 
 using namespace mcpplibs::mtest;
 using namespace luban::mvm;
@@ -107,7 +107,7 @@ struct Loaded {
 };
 Loaded loaded(const MachineSpec& spec, const Image& kernel, const Image& files = {}, std::span<const Slot> slots = {}) {
     Loaded l;
-    l.start = load(spec, {kernel, files}, slots, openhal::device::Memory{l.ram});
+    l.start = load(spec, {kernel, files}, slots, openhal::machine::Memory{l.ram});
     return l;
 }
 

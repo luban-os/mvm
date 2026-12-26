@@ -5,8 +5,9 @@ import std;
 import luban.mvm;
 import mcpplibs.mtest;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 import openkal.conn;
+import openkal.fs;
 import openkal.map;
 import openkal.process;
 import openkal.stream;
@@ -36,6 +37,9 @@ public:
     std::vector<std::uint64_t>  notified_at;
     std::vector<std::uint32_t>  lines;
     std::vector<cpu::Register>  registers;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> placed;    // where, and what the file holds first
+    bool                        places { true };
+    int                         asked { 0 };    // that memory be placed or withdrawn
     int                         runs { 0 }, pauses { 0 };
     bool                        stopped { false };
     std::vector<std::byte>      entry;    // the first bytes at the start's instruction
@@ -92,6 +96,10 @@ public:
     void await_interrupt(std::size_t device) {
         std::uint64_t count = 0;
         kal_stream_read(kal_stream{interrupt_[device]}, &count, sizeof count);
+    }
+    // Hears the machine until it has asked so many times that memory be placed or withdrawn.
+    void until_asked(int times) {
+        while (!gone_ && asked < times) hear();
     }
     void end(cpu::End how, std::string why) { say(cpu::Ended{how, std::move(why)}); }
     // Ends as a provider that is gone does: with its connection, whole.
@@ -150,6 +158,17 @@ private:
         } else if (const auto* m = std::get_if<cpu::Register>(&*message)) {
             registers.push_back(*m);
             say(cpu::Done{});
+        } else if (const auto* m = std::get_if<cpu::Place>(&*message)) {
+            ++asked;
+            std::uint64_t first = 0;
+            if (kal_fs_read_at(kal_file{handles[0].h}, &first, sizeof first, 0) != sizeof first) first = ~0ull;
+            kal_close(handles[0]);
+            if (places) placed.emplace_back(m->address, first);
+            say(places ? cpu::Message{cpu::Done{}} : cpu::Message{cpu::Refused{{"not there"}}});
+        } else if (const auto* m = std::get_if<cpu::Withdraw>(&*message)) {
+            ++asked;
+            const auto gone = std::erase_if(placed, [&](const auto& p) { return p.first == m->address; });
+            say(gone ? cpu::Message{cpu::Done{}} : cpu::Message{cpu::Refused{{"nothing is there"}}});
         } else if (std::holds_alternative<cpu::Run>(*message)) ++runs;
         else if (std::holds_alternative<cpu::Pause>(*message)) {
             ++pauses;
@@ -198,13 +217,13 @@ private:
 
 // ── a device that answers what was written ──────────────────────────
 
-class Echo : public openhal::device::Device {
+class Echo : public openhal::machine::Device {
 public:
     explicit Echo(std::string name = "echo") : name_(std::move(name)) {}
-    openhal::device::Description describe() const override {
+    openhal::machine::Description describe() const override {
         return {.name = name_, .hardware_id = "LNRO0005", .window = 0x1000, .notify = 0x50, .interrupt_status = 0x60, .interrupt_ack = 0x64};
     }
-    void attach(openhal::device::Memory memory, openhal::device::Line line) override {
+    void attach(openhal::machine::Memory memory, openhal::machine::Line line) override {
         memory_ = memory;
         line_ = std::move(line);
     }
@@ -237,8 +256,49 @@ public:
 
 private:
     std::string             name_;
-    openhal::device::Memory memory_;
-    openhal::device::Line   line_;
+    openhal::machine::Memory memory_;
+    openhal::machine::Line   line_;
+};
+
+// A device that places memory when it is notified, from a thread of its own, and says by its line that that was answered.
+class Placing final : public Echo {
+public:
+    static constexpr std::uint64_t kBytes = 1u << 20;
+    explicit Placing(std::string name) : Echo(std::move(name)) {}
+    ~Placing() override {
+        if (thread_.joinable()) thread_.join();
+    }
+    openhal::machine::Description describe() const override {
+        auto is = Echo::describe();
+        is.shared = kBytes;
+        return is;
+    }
+    void window(openhal::machine::Window window) override { given = std::move(window); }
+    void notify() override {
+        if (thread_.joinable()) thread_.join();
+        thread_ = std::thread([this, round = ++rounds] {
+            kal_file file{};
+            const std::uint64_t mark = given.address + static_cast<std::uint64_t>(round);
+            if (kal_fs_open(kal_dir{}, nullptr, 0, (kal::fs::open::anonymous | kal::fs::open::read | kal::fs::open::write).bits, &file) != kal_ok) return;
+            kal_fs_truncate(file, 4096);
+            kal_fs_write_at(file, &mark, sizeof mark, 0);
+            // Asked at once, one after another: the answers come in that order.
+            const auto done = [this](bool d) { answers.push_back(d); };
+            given.place(given.address, file.h, 4096, done);
+            if (round > 1) given.withdraw(given.address + 8192, done);
+            given.withdraw(given.address, [this, done](bool d) {
+                done(d);
+                Echo::notify();
+            });
+            kal::fs::close(file);
+        });
+    }
+    openhal::machine::Window given;
+    std::vector<bool>       answers;    // on the machine's loop
+    int                     rounds { 0 };
+
+private:
+    std::thread thread_;
 };
 
 // ── putting one together ────────────────────────────────────────────
@@ -263,7 +323,7 @@ struct Ran {
 };
 struct Case {
     MachineSpec                              asked = spec();
-    std::vector<openhal::device::Device*>    devices;
+    std::vector<openhal::machine::Device*>    devices;
     Script                                   guest;
     std::function<void(Machine&)>            before;    // with the machine running, before it is waited for
 };
@@ -389,6 +449,32 @@ UTest Machine__ADeviceAnswersAcrossTheConnection{"Machine.ADeviceAnswersAcrossTh
         expect(eq(ran.usage.device_accesses, 6u)) << "the interrupt's registers do not cross";
         expect(eq(ran.usage.port_accesses, 0u));
         expect(echo.detached) << "before the guest's memory goes";
+    }
+}};
+
+UTest Machine__ADevicePlacesMemoryWhileTheMachineRuns{"Machine.ADevicePlacesMemoryWhileTheMachineRuns", tag{"machine"}, clause{"MVM-DEVICES"}, [] {
+    for (const bool by_threads : {false, true}) {
+        Provider provider;
+        Echo     echo;
+        Placing  one{"one"}, two{"two"};
+        const auto ran = run(provider, {.asked = spec({"one", "echo", "two"}), .devices = {&echo, &one, &two}, .guest = [&](Provider& g) {
+            g.notify(0);
+            g.until_asked(2);
+            g.await_interrupt(0);
+            g.notify(2);
+            g.until_asked(4);
+            g.await_interrupt(2);
+            g.places = false;    // the machine goes on without
+            g.notify(0);
+            g.until_asked(7);
+            g.await_interrupt(0);
+            g.end(cpu::End::power_off, "done");
+        }, .before = {}}, by_threads);
+        expect(eq(how(ran), said(cpu::End::power_off, "done"))) << by_threads;
+        // Each its own addresses, above the memory a machine can have beneath them.
+        expect(eq(one.given.address, shared_at(kRam, 0)) and eq(two.given.address, one.given.address + Placing::kBytes) and eq(one.given.bytes, Placing::kBytes));
+        expect(one.answers == std::vector{true, true, false, false, false} and two.answers == std::vector{true, true}) << by_threads;
+        expect(provider.placed.empty() and one.detached);
     }
 }};
 

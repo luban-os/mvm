@@ -12,6 +12,7 @@ everywhere, and only the provider of the processors differs.
 ```bash
 mvm run --kernel vmlinuz --initrd initramfs.cpio --processors 2 --memory 1G --share work=$PWD \
         --disk root.img --net example.org:443      # inside: mount -t virtiofs work /mnt
+mvm run --kernel vmlinuz --initrd desktop.cpio --display here --sound here --card here     # a screen, sound, a graphics card
 ```
 
 | Form | What it is |

@@ -3,16 +3,21 @@ export module luban.mvm.program.run;
 
 import std;
 import luban.mvm;
+import luban.mvm.program.cards;
 import luban.mvm.program.disks;
 import luban.mvm.program.net;
 import luban.mvm.program.options;
 import luban.mvm.program.parts;
-import mcpplibs.os.file;
+import luban.mvm.program.screen;
+import luban.mvm.program.speaker;
 import mcpplibs.os.terminal;
 import openhal.cpu;
-import openhal.device;
+import openhal.disk.place;
+import openhal.link;
+import openhal.machine;
 import openhal.net.user;
 import openhal.virtio;
+import openhal.virtio.render;
 import openkal.stream;
 
 export namespace luban::mvm::program {
@@ -64,21 +69,13 @@ int run(const Run& asked) {
     Disks disks;
     for (const auto& asked_disk : asked.disks) {
         const bool kept_apart = !asked_disk.changes.empty();
-        auto file = os::file::open(asked_disk.path, {.write = asked_disk.write && !kept_apart});
-        if (!file) {
-            why.push_back(std::format("`{}`: {}", asked_disk.path, file.error().message()));
-            continue;
-        }
-        std::optional<os::file> changes;
-        if (kept_apart) {
-            auto opened = os::file::open(asked_disk.changes, {.write = true, .create = true});
-            if (!opened) {
-                why.push_back(std::format("`{}`: {}", asked_disk.changes, opened.error().message()));
-                continue;
-            }
-            changes = std::move(*opened);
-        }
-        if (const auto added = disks.add(asked_disk, std::move(*file), std::move(changes)); !added) why.push_back(added.error());
+        std::error_code ignored;
+        auto file = openhal::disk::place_at(asked_disk.path, asked_disk.write && !kept_apart);
+        auto changes = kept_apart ? openhal::disk::place_at(asked_disk.changes, true, !std::filesystem::exists(asked_disk.changes, ignored)) : Disks::File{};
+        if (!file) why.push_back(file.error());
+        if (!changes) why.push_back(changes.error());
+        if (!file || !changes) continue;
+        if (const auto added = disks.add(asked_disk, *std::move(file), *std::move(changes)); !added) why.push_back(added.error());
     }
     if (!why.empty()) return refused(why);
 
@@ -93,6 +90,35 @@ int run(const Run& asked) {
     spec.kernel.initial_files = !initial_files.empty();
     for (const auto& share : asked.shares) spec.shares.push_back({.tag = share.tag, .write = share.write, .steady = share.steady});
 
+    std::unique_ptr<openhal::virtio::Render> graphics;
+    if (asked.card) {
+        auto cards = cards_of(*asked.card);
+        if (!cards) return refused(cards.error());
+        graphics = std::make_unique<openhal::virtio::Render>(std::move(*cards), mapped_at_most(asked.memory_bytes));
+        spec.devices.emplace_back("render");
+    }
+
+    // Before the machine: they go after it.
+    std::atomic<Machine*> here { nullptr };
+    std::unique_ptr<Screen> screen;
+    if (asked.display) {
+        const std::array words { std::string { "--parts=display,hosted,pointers,input" } };
+        auto on = openhal::link::reach("OPENHAL_DISPLAY", "openhal-display", words, *asked.display).and_then([&](openhal::link::Provider provider) {
+            return Screen::on(std::move(provider), {.closes = [&here] { if (auto* const m = here.load()) m->power_off(); }});
+        });
+        if (!on) return refused(std::array{on.error()});
+        screen = std::move(*on);
+        spec.devices.insert(spec.devices.end(), Screen::kDevices.begin(), Screen::kDevices.end());
+    }
+    std::unique_ptr<Speaker> speaker;
+    if (asked.sound) {
+        const std::array words { std::string { asked.microphone ? "--parts=play,record" : "--parts=play" } };
+        auto on = openhal::link::reach("OPENHAL_AUDIO", "openhal-audio", words, *asked.sound).and_then([](openhal::link::Provider provider) { return Speaker::on(std::move(provider)); });
+        if (!on) return refused(std::array{on.error()});
+        speaker = std::move(*on);
+        spec.devices.emplace_back(Speaker::kDevice);
+    }
+
     auto processors = start_processors(asked.provider);
     if (!processors) return refused(std::array{processors.error()});
 
@@ -106,14 +132,18 @@ int run(const Run& asked) {
             .may = may_of(asked.net, address_is_own, [](const std::string& why) { std::println(std::cerr, "mvm: {}", why); }),
             .loopback = true});
     }
-    std::vector<openhal::device::Device*> devices;    // the shared directories first, in their order
+    std::vector<openhal::machine::Device*> devices;    // the shared directories first, in their order
     for (const auto& share : shares) devices.push_back(share.get());
-    devices.append_range(std::initializer_list<openhal::device::Device*>{&typed, random.get()});
+    devices.append_range(std::initializer_list<openhal::machine::Device*>{&typed, random.get()});
     disks.put(devices);
     if (card) devices.push_back(&card->device());
+    if (graphics) devices.push_back(graphics.get());
+    if (screen) screen->put(devices);
+    if (speaker) speaker->put(devices);
     auto machine = Machine::start(spec, {*kernel, initial_files},
                                   {.processors = processors->connection, .devices = std::move(devices), .serial = print});
     if (!machine) return refused(machine.error());
+    here = &*machine;
     // They are in the machine's memory now.
     kernel = std::vector<std::byte>{};
     initial_files = std::vector<std::byte>{};
@@ -137,6 +167,7 @@ int run(const Run& asked) {
         return true;
     });
     const Ended ended = machine->wait();
+    here = nullptr;
     if (contexts) contexts->leave();    // a request a file system still holds does not keep the program
     const auto lost = disks.close();
     raw.reset();

@@ -13,7 +13,7 @@ nor a file service: they are handed to it.
   information. Told how often a second the time stamp counter counts, it adds `tsc_early_khz=` to an x86_64
   Linux's command line that has none; `Machine::start` tells it what the provider said.
 - `Machine::start(spec, images, parts)` makes and runs one: `parts` is a connection to a processors'
-  provider (openhal §9.9), the devices (`openhal::device::Device`) and where the serial port's bytes go.
+  provider (openhal §9.9), the devices (`openhal::machine::Device`) and where the serial port's bytes go.
   It gives a running machine or every reason there is none.
 - `wait()` runs the machine's loop until it ends, and says how: powered off, reset, crashed, stopped or a
   fault. `pause`, `resume`, `power_off` and `post` may be called from any thread; `watch` reads a stream on
@@ -51,8 +51,9 @@ says which are asked for and not brought. The devices, from openhal's implementa
 | `random` | `Random` | a source of bytes | `/dev/hwrng` |
 | `control` | `Control` | the port's name, and where its bytes go | `/dev/virtio-ports/<name>` |
 | `share` | `Share`, one for each of `MachineSpec::shares` | a file service | virtio-fs, by its tag |
-| `block` | `Block` | a disk: `openhal::disk::Raw`, `Overlay`, or one's own | `/dev/vda`, `vdb`, ... |
+| `block` | `Block` | a disk: one of `openhal.disk.formats`, or one's own | `/dev/vda`, `vdb`, ... |
 | `network` | `Net` | what takes a frame: `openhal::net::user::Network` behind it | `eth0` |
+| `render` | `Render` | a provider of graphics cards for every program that uses it: `mvm`'s `cards.cppm` | `/dev/dri/renderD128` |
 | `gpu` | `Gpu` | a size, and what takes the picture and the pointer | `/dev/dri/card0` |
 | `input` | `Input`, a keyboard, a pointer or a touch screen | reports, by `give` | `/dev/input/event<n>` |
 | `sound` | `Sound` | what plays and records, by `play` and `record` | a sound card |
@@ -60,7 +61,7 @@ says which are asked for and not brought. The devices, from openhal's implementa
 A screen is `openhal::virtio::Gpu`, made with its size and a function that is given the picture:
 
 ```cpp
-openhal::virtio::Gpu screen(1280, 800, [&](const openhal::device::Picture& picture, const openhal::device::Area& changed) {
+openhal::virtio::Gpu screen(1280, 800, [&](const openhal::machine::Picture& picture, const openhal::machine::Area& changed) {
     keep(picture.width, picture.height, picture.stride, picture.pixels, changed);    // copy: valid until this returns
 });
 openhal::virtio::Input keyboard(openhal::virtio::Input::Kind::keyboard);

@@ -10,7 +10,7 @@ import mcpplibs.os.random;
 import luban.mvm;
 import luban.mvm.program.options;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 import openhal.virtio;
 import openkal.conn;
 import openkal.fs;
@@ -33,17 +33,17 @@ std::expected<Processors, std::string> start_processors(const std::string& named
 
 // A device that is given bytes from outside. What it has no room for waits here; the guest reading
 // shows as a notification, after which more is given.
-class Fed final : public openhal::device::Device {
+class Fed final : public openhal::machine::Device {
 public:
     using Input = std::function<std::size_t(std::span<const std::byte>)>;    // how many are taken
     using Taken = std::function<void(std::size_t)>;
-    Fed(openhal::device::Device& inner, Input input, Taken taken = {})
+    Fed(openhal::machine::Device& inner, Input input, Taken taken = {})
         : inner_(inner), input_(std::move(input)), taken_(std::move(taken)) {}
 
     void give(std::span<const std::byte> bytes);
 
-    openhal::device::Description describe() const override { return inner_.describe(); }
-    void attach(openhal::device::Memory memory, openhal::device::Line line) override { inner_.attach(memory, std::move(line)); }
+    openhal::machine::Description describe() const override { return inner_.describe(); }
+    void attach(openhal::machine::Memory memory, openhal::machine::Line line) override { inner_.attach(memory, std::move(line)); }
     void detach() override { inner_.detach(); }
     void read(std::uint64_t offset, std::span<std::byte> into) override { inner_.read(offset, into); }
     void write(std::uint64_t offset, std::span<const std::byte> from) override;
@@ -51,7 +51,7 @@ public:
 
 private:
     void push();
-    openhal::device::Device& inner_;
+    openhal::machine::Device& inner_;
     Input                    input_;
     Taken                    taken_;
     std::deque<std::byte>    waiting_;
@@ -66,6 +66,22 @@ std::expected<kal_dir, std::string> open_directory(const std::string& path);
 // `directory` (which becomes the device's) on the machine's contexts, every file said to be `owner`'s.
 std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& share, const Owner& owner, kal_dir directory,
                                                          Contexts::Runner run);
+
+// A share whose top holds directories that come and go while the machine runs, each by a name of its own.
+class Given {
+public:
+    Given(const SharedDirectory& share, const Owner& owner, Contexts::Runner run);
+    openhal::virtio::Share& device() { return *device_; }
+    // `directory` becomes its own. The error says why not.
+    std::expected<void, std::string> add(const std::string& name, kal_dir directory);
+    // Nothing reaches into it when this returns, and it is closed. False where nothing has the name.
+    bool remove(const std::string& name);
+
+private:
+    struct Service;
+    std::shared_ptr<Service>                service_;
+    std::unique_ptr<openhal::virtio::Share> device_;
+};
 
 // The status `mvm` ends with after a machine that ended so. 1 is a machine that was not made.
 int status_of(openhal::cpu::End how);
@@ -197,12 +213,47 @@ std::unique_ptr<openhal::virtio::Share> shared_directory(const SharedDirectory& 
     };
     const auto service = std::make_shared<Service>(directory, serve::Options{.unchanging = share.steady, .read_only = !share.write,
                                                                              .user = owner.user, .group = owner.group});
-    openhal::device::Submit submit = [service, run = std::move(run)](std::span<const openhal::device::Bytes> request,
-                                                                     std::span<const openhal::device::MutableBytes> reply,
-                                                                     openhal::device::Done done) {
+    openhal::machine::Submit submit = [service, run = std::move(run)](std::span<const openhal::machine::Bytes> request,
+                                                                     std::span<const openhal::machine::MutableBytes> reply,
+                                                                     openhal::machine::Done done) {
         run([service, request, reply, done = std::move(done)] { done(service->server.answer(request, reply)); });
     };
     return std::make_unique<openhal::virtio::Share>(share.tag, std::move(submit));
+}
+
+struct Given::Service {
+    luban::xfs::serve::Server      server;
+    std::mutex                     mutex;
+    std::map<std::string, kal_dir> all;
+    explicit Service(const luban::xfs::serve::Options& options) : server(luban::xfs::serve::Server::several(options)) {}
+    ~Service() { for (const auto& [name, directory] : all) kal::fs::close(directory); }
+};
+
+Given::Given(const SharedDirectory& share, const Owner& owner, Contexts::Runner run)
+    : service_(std::make_shared<Service>(luban::xfs::serve::Options{.read_only = !share.write, .user = owner.user, .group = owner.group})) {
+    device_ = std::make_unique<openhal::virtio::Share>(
+        share.tag, [service = service_, run = std::move(run)](std::span<const openhal::machine::Bytes> request, std::span<const openhal::machine::MutableBytes> reply, openhal::machine::Done done) {
+            run([service, request, reply, done = std::move(done)] { done(service->server.answer(request, reply)); });
+        });
+}
+
+std::expected<void, std::string> Given::add(const std::string& name, kal_dir directory) {
+    const std::lock_guard held{service_->mutex};
+    if (!service_->server.add(name, directory)) {
+        kal::fs::close(directory);
+        return std::unexpected(std::format("`{}` is taken, or is no name of one directory", name));
+    }
+    service_->all.emplace(name, directory);
+    return {};
+}
+
+bool Given::remove(const std::string& name) {
+    const std::lock_guard held{service_->mutex};
+    const auto at = service_->all.find(name);
+    if (at == service_->all.end() || !service_->server.remove(name)) return false;
+    kal::fs::close(at->second);
+    service_->all.erase(at);
+    return true;
 }
 
 int status_of(openhal::cpu::End how) {

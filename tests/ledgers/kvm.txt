@@ -40,6 +40,19 @@ MVM-LINUX-PAUSE
 # ten connections at once, 200 MiB through one with its digest
 MVM-LINUX-NETWORK
 
+# with KVM, a running Linux is given directories by names of their own and loses them again: what is given is found, what is
+# withdrawn is not, and a name that was one directory's is another's afterwards
+MVM-GIVEN
+
+# with KVM, the monitor and the input devices of a machine with `--display` hold what openhal asks of a display (§6, §7): in the
+# machine its check runs over ohal's `openhal-display --monitors`, and the person who sees, types, points and resizes is outside.
+# A program with windows, an ok image, has them there by osal's image, and is typed to and clicked from outside
+MVM-LINUX-SCREEN
+
+# with KVM, the sound card of a machine with `--sound` holds what openhal asks of sound (§5), a tone it plays is heard outside as loud
+# as it was, and one that is made outside is recorded in it; a kernel without the driver is said to have no sound
+MVM-LINUX-SOUND
+
 # with KVM, a Linux writes to its disks what is then in their files; a disk only read refuses, and one kept apart
 # leaves its file unchanged
 MVM-LINUX-DISKS
@@ -47,3 +60,7 @@ MVM-LINUX-DISKS
 # with KVM, a Linux finds a screen, keys, a pointer and a sound device: what it draws is given to the caller, and
 # it reads what the caller types and points at
 MVM-LINUX-DEVICES
+
+# with KVM and a provider of graphics cards, a Linux's programs find the card by the driver their system has for a
+# machine's: two at once, each with a provider of its own
+MVM-LINUX-CARD

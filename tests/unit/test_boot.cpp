@@ -4,7 +4,7 @@ import std;
 import luban.mvm;
 import mcpplibs.mtest;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 
 using namespace mcpplibs::mtest;
 using namespace luban::mvm;
@@ -62,7 +62,7 @@ struct Loaded {
 };
 Loaded loaded(const MachineSpec& spec, const Image& kernel, const Image& files = {}, std::span<const Slot> slots = {}) {
     Loaded l;
-    l.start = load(spec, {kernel, files}, slots, openhal::device::Memory{l.ram});
+    l.start = load(spec, {kernel, files}, slots, openhal::machine::Memory{l.ram});
     return l;
 }
 
@@ -111,7 +111,7 @@ UTest Boot__ALinuxIsToldHowFastItsCounterCounts{"Boot.ALinuxIsToldHowFastItsCoun
     const auto told = [](std::string said) {
         Image ram(kRam);
         const MachineSpec spec{.memory_bytes = kRam, .kernel = {.command_line = std::move(said)}};
-        const auto start = load(spec, {linux_kernel(), {}}, {}, openhal::device::Memory{ram}, 2'500'000'999);
+        const auto start = load(spec, {linux_kernel(), {}}, {}, openhal::machine::Memory{ram}, 2'500'000'999);
         expect(fatal(start.has_value())) << start.error_or("");
         return std::string(reinterpret_cast<const char*>(ram.data() + at(ram, 0x7000 + 0x228)));
     };

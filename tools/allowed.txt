@@ -7,7 +7,7 @@ import openkal
 import openkal.*
 import openhal
 import openhal.cpu
-import openhal.device
+import openhal.machine
 depend mcpplibs.*
 depend openkal
 depend openkal-*
@@ -23,4 +23,15 @@ depend openbus.openbus
 depend openhal.virtio
 depend openhal.net
 depend openhal.disk
+depend openhal.link
+depend openhal.client
+depend openhal.display
+depend openhal.audio
+depend openlifa.openhal-conformance
 depend luban.xfs
+
+# The providers a machine of the tests is given: ohal's, as programs of Linux.
+in tests/guest
+import openhal.*
+depend openhal.display
+depend openhal.audio

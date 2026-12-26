@@ -1,6 +1,6 @@
 // luban.mvm.boot.x86: a Linux for x86_64 (its Documentation/arch/x86/boot.rst) and a multiboot kernel, with
 // what tells them about the machine: the boot parameters, the multiboot information and ACPI's tables
-// (openhal 0.6 §8).
+// (openhal §8).
 export module luban.mvm.boot.x86;
 
 import std;

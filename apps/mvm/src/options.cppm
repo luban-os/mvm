@@ -9,9 +9,10 @@ struct SharedDirectory {
     std::string tag, path;
     bool        write { true };
     bool        steady { false };    // it does not change while the machine runs, and is only read
+    bool        several { false };   // its top holds directories that are given and taken back while the machine runs
 };
 
-// Takes `:ro` or `:steady` off the end of `text`, into `share`.
+// Takes `:ro`, `:steady` or `:several` off the end of `text`, into `share`.
 void take_mode(std::string_view& text, SharedDirectory& share);
 
 // Whom the files of the shared directories are said to belong to inside the machine.
@@ -37,20 +38,25 @@ struct Reach {
 // Adds what one `--net` says: `any`, `loopback:<port>` or `<host>[:<port>]`. False for what is none of them.
 bool take_net(std::string_view text, Reach& reach);
 
-// One disk of a machine: the file that is it, and where `changes` names one, that one keeps what is written
-// while `path` is only read.
+// One disk of a machine: the file it lies in and the way it does (openhal.disk.formats), and where `changes` names one, that
+// one keeps what is written while `path` is only read.
 struct DiskAsked {
     std::string path;
     std::string changes;
+    std::string format{"raw"};
     bool        write{true};
 };
-// `<file>[:ro|:keep=<file>]`; nothing for what is not that.
+// `<file>[:qcow2][:ro|:keep=<file>]`; nothing for what is not that.
 std::optional<DiskAsked> disk_of(std::string_view text);
 
 struct Run {
     std::string                  kernel, initial_files;
     std::optional<std::string>   command_line;
     std::string                  provider;    // the processors' provider program; found when empty
+    std::optional<std::string>   card;        // a graphics card, by this provider; by the one found when empty
+    std::optional<std::string>   display;     // a screen, keyboard, pointer and touch screen; likewise
+    std::optional<std::string>   sound;       // a sound card; likewise
+    bool                         microphone { false };    // what is recorded here reaches it
     std::vector<SharedDirectory> shares;
     std::uint32_t                processors { 1 };
     std::uint64_t                memory_bytes { 512ull << 20 };
@@ -61,6 +67,7 @@ struct Run {
 
 struct Serve {
     std::string provider;    // the one started when a machine is given no connection to one
+    std::string card;        // the graphics cards' provider of a machine that has one; found when empty
 };
 
 struct Help {};
@@ -79,8 +86,9 @@ std::optional<std::uint64_t> size_of(std::string_view text);
 inline constexpr std::string_view kUsage =
     "mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [--memory <size>]\n"
     "        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]\n"
-    "        [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:ro|:keep=<file>]]\n"
-    "mvm serve [--provider <program>]    a machine told what to do over openbus on standard input\n";
+    "        [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:qcow2][:ro|:keep=<file>]]\n"
+    "        [--card <program>|here] [--display <program>|here] [--sound <program>|here] [--microphone]\n"
+    "mvm serve [--provider <program>] [--card <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
 
@@ -103,7 +111,7 @@ std::optional<SharedDirectory> shared(std::string_view text) {
     SharedDirectory share;
     take_mode(text, share);
     const auto equals = text.find('=');
-    if (equals == std::string_view::npos || equals == 0 || equals + 1 == text.size()) return std::nullopt;
+    if (equals == std::string_view::npos || equals == 0 || equals + 1 == text.size() || share.several) return std::nullopt;
     share.tag = text.substr(0, equals);
     share.path = text.substr(equals + 1);
     return share;
@@ -112,11 +120,12 @@ std::optional<SharedDirectory> shared(std::string_view text) {
 }  // namespace
 
 void take_mode(std::string_view& text, SharedDirectory& share) {
-    for (const std::string_view mode : {":ro", ":steady"}) {
+    for (const std::string_view mode : {":ro", ":steady", ":several"}) {
         if (!text.ends_with(mode)) continue;
         text.remove_suffix(mode.size());
-        share.write = false;
+        share.write = mode == ":several";
         share.steady = mode == ":steady";
+        share.several = mode == ":several";
         return;
     }
 }
@@ -153,6 +162,10 @@ std::optional<DiskAsked> disk_of(std::string_view text) {
         text.remove_suffix(3);
         disk.write = false;
     }
+    if (constexpr std::string_view kQcow2 = ":qcow2"; text.ends_with(kQcow2)) {
+        text.remove_suffix(kQcow2.size());
+        disk.format = kQcow2.substr(1);
+    }
     if (text.empty()) return std::nullopt;
     disk.path = text;
     return disk;
@@ -187,15 +200,23 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
     Run run;
     for (std::size_t i = 1; i < arguments.size(); ++i) {
         const std::string& option = arguments[i];
-        const bool known = option == "--provider"
+        const bool known = option == "--provider" || option == "--card"
                            || (verb == "run" && (option == "--kernel" || option == "--initrd" || option == "--append"
                                                  || option == "--share" || option == "--owner" || option == "--processors"
-                                                 || option == "--memory" || option == "--net" || option == "--disk"));
+                                                 || option == "--memory" || option == "--net" || option == "--disk"
+                                                 || option == "--display" || option == "--sound" || option == "--microphone"));
         if (!known) return std::unexpected(std::format("`mvm {}` has no `{}`", verb, option));
+        if (option == "--microphone") {
+            run.microphone = true;
+            continue;
+        }
         if (++i == arguments.size()) return std::unexpected(std::format("`{}` needs a value", option));
         const std::string& value = arguments[i];
         const auto wrong = [&](std::string_view what) { return std::unexpected(std::format("`{}` is not {}", value, what)); };
         if (option == "--provider") run.provider = value;
+        else if (option == "--card") run.card = value == "here" ? "" : value;
+        else if (option == "--display") run.display = value == "here" ? "" : value;
+        else if (option == "--sound") run.sound = value == "here" ? "" : value;
         else if (option == "--kernel") run.kernel = value;
         else if (option == "--initrd") run.initial_files = value;
         else if (option == "--append") run.command_line = value;
@@ -204,7 +225,7 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
         }
         else if (option == "--disk") {
             const auto disk = disk_of(value);
-            if (!disk) return wrong("<file>[:ro|:keep=<file>]");
+            if (!disk) return wrong("<file>[:qcow2][:ro|:keep=<file>]");
             run.disks.push_back(*disk);
         }
         else if (option == "--owner") {
@@ -226,8 +247,9 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
             run.shares.push_back(*share);
         }
     }
-    if (verb == "serve") return Serve{run.provider};
+    if (verb == "serve") return Serve{run.provider, run.card.value_or("")};
     if (run.kernel.empty()) return std::unexpected("`mvm run` needs `--kernel`");
+    if (run.microphone && !run.sound) return std::unexpected("`--microphone` is of a machine's sound card: `--sound` gives it one");
     return run;
 }
 

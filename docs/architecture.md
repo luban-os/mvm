@@ -19,7 +19,7 @@ is one portable program over [openkal](https://github.com/openkal-org/openkal).
 | machine | one running guest: processors, memory, devices and registers of its own, held by one process |
 | processors' provider | a program that holds the hypervisor and gives one machine its processors (openhal §9.9) |
 | specification | `MachineSpec`, what is asked for; `refusals` says every reason it cannot be given |
-| device | an `openhal::device::Device` the caller makes: it answers registers, is notified and raises a line |
+| device | an `openhal::machine::Device` the caller makes: it answers registers, is notified and raises a line |
 | memory | one file with no name that both processes map: the guest's memory, then 64 KiB it does not see |
 | loop | `Machine::wait`, which answers the provider, the guest's notifications and what the caller watches |
 | board | the machine's own registers: serial port, clock, and where a kernel powers off, resets or panics |
@@ -45,6 +45,7 @@ is one portable program over [openkal](https://github.com/openkal-org/openkal).
 | `luban.mvm.contexts`, `.files` | threads for slow work; initial files as cpio | standard library |
 | `apps/mvm`: `options`, `run`, `control` | `mvm run` and `mvm serve` | `luban.mvm`, `parts`, openbus |
 | `apps/mvm`: `parts`, `disks`, `net` | the provider, shares, disks, the network | ohal, `luban.xfs.serve` |
+| `apps/mvm`: `cards`, `screen`, `speaker` | a card, a screen with input, and sound by openhal's providers | ohal's `link`, `client`, `virtio` |
 
 ## How it goes
 
