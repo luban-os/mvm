@@ -33,8 +33,8 @@ export MVM_E2E_OPENARCH=$(cygpath -w "$images/programs/openarch-switch")
 status=0
 export RUN_LIMIT=600    # a machine that hangs is told apart from one that is slow
 bash tools/ci/run.sh "$images" 2>&1 | tee "$work/run.txt" || status=1
-# They give the machine this system's `/` as its root and run its shell and compiler inside.
-expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites '
+# They give the machine this system's `/` as its root and run its shell, its compiler and its driver of a card inside.
+expected=' Share.ACompilerOfThisSystemCompilesInIt Share.AReadOnlyShareRefusesWrites Card.ALinuxsProgramsHaveOne '
 expected+='Share.ATreeIsFoundIdenticalAndChangesReachIt Share.ManyFilesAreOpenedOneAfterAnother '
 # It counts the ended programs nobody waited for, which this system does not keep.
 expected+='Program.ARefusedStartLeavesNoProvider '
