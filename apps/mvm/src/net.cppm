@@ -5,7 +5,7 @@ export module luban.mvm.program.net;
 import std;
 import luban.mvm;
 import luban.mvm.program.options;
-import openhal.device;
+import openhal.machine;
 import openhal.net.user;
 import openhal.virtio.net;
 
@@ -20,7 +20,7 @@ class NetworkCard {
 public:
     explicit NetworkCard(openhal::net::user::Options options);
 
-    openhal::device::Device& device() { return card_; }
+    openhal::machine::Device& device() { return card_; }
 
 private:
     openhal::virtio::Net        card_;

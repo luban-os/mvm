@@ -2,7 +2,7 @@
 export module luban.mvm.boot.target;
 
 import std;
-import openhal.device;
+import openhal.machine;
 
 export namespace luban::mvm::boot {
 
@@ -16,7 +16,7 @@ constexpr std::uint64_t field(std::span<const std::byte> image, std::size_t at, 
 
 // Every place is looked up in the memory first: once something did not lie in it, the target is not `good`.
 struct Target {
-    const openhal::device::Memory& memory;
+    const openhal::machine::Memory& memory;
     bool                           good { true };
 
     std::span<std::byte> room(std::uint64_t at, std::uint64_t length) {

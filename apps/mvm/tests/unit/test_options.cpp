@@ -22,7 +22,8 @@ std::string why(std::initializer_list<std::string> arguments) {
 UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{"program"}, clause{"MVM-PROGRAM-RUN"}, [] {
     const auto command = said({"run", "--kernel", "vmlinuz", "--initrd", "init.cpio", "--append", "quiet", "--processors", "4",
                                "--memory", "2G", "--share", "app=/srv/app", "--share", "tools=C:\\tools:ro", "--share", "root=/:steady",
-                               "--owner", "1000:100", "--provider", "kvm"});
+                               "--owner", "1000:100", "--provider", "kvm", "--card", "here", "--display", "/bin/shows",
+                               "--sound", "here", "--microphone", "--disk", "a.img", "--disk", "b.qcow2:qcow2:ro", "--disk", "c:qcow2:keep=d"});
     expect(fatal(command.has_value())) << command.error_or("");
     const auto& run = std::get<Run>(*command);
     expect(eq(run.kernel, std::string("vmlinuz")));
@@ -31,6 +32,12 @@ UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{
     expect(eq(run.processors, 4u));
     expect(eq(run.memory_bytes, 2ull << 30));
     expect(eq(run.provider, std::string("kvm")));
+    expect(run.card == "") << "one is asked for, whichever is found";
+    expect(run.display == "/bin/shows" && run.sound == "" && run.microphone);
+    expect(fatal(run.disks.size() == 3u));
+    expect(run.disks[0].path == "a.img" && run.disks[0].format == "raw" && run.disks[0].write && run.disks[0].changes.empty());
+    expect(run.disks[1].path == "b.qcow2" && run.disks[1].format == "qcow2" && !run.disks[1].write);
+    expect(run.disks[2].path == "c" && run.disks[2].format == "qcow2" && run.disks[2].changes == "d");
     expect(run.owner.user == 1000u && run.owner.group == 100u);
     expect(fatal(run.shares.size() == 3u));
     expect(run.shares[0].path == "/srv/app" && run.shares[0].tag == "app" && run.shares[0].write);
@@ -41,7 +48,7 @@ UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{
     expect(eq(std::get<Run>(*bare).memory_bytes, 512ull << 20));
     expect(eq(std::get<Run>(*bare).processors, 1u));
     expect(std::get<Run>(*bare).owner.user == 0u && std::get<Run>(*bare).owner.group == 0u);
-    expect(!std::get<Run>(*bare).command_line);
+    expect(!std::get<Run>(*bare).command_line && !std::get<Run>(*bare).display && !std::get<Run>(*bare).sound && !std::get<Run>(*bare).microphone);
     expect(std::holds_alternative<Serve>(*said({"serve"})));
     expect(std::holds_alternative<Help>(*said({})));
 }};
@@ -57,6 +64,9 @@ UTest Options__WhatIsNotUnderstoodIsSaid{"Options.WhatIsNotUnderstoodIsSaid", ta
     expect(eq(why({"run", "--kernel", "k", "--memory", "lots"}), std::string("`lots` is not a size")));
     expect(eq(why({"run", "--kernel", "k", "--processors", "two"}), std::string("`two` is not a number of processors")));
     expect(eq(why({"run", "--kernel", "k", "--share", "nowhere"}), std::string("`nowhere` is not <name>=<directory>[:ro|:steady]")));
+    expect(eq(why({"run", "--kernel", "k", "--share", "a=/b:several"}), std::string("`a=/b:several` is not <name>=<directory>[:ro|:steady]"))) << "nobody gives it one by hand";
+    expect(eq(why({"run", "--kernel", "k", "--microphone"}), std::string("`--microphone` is of a machine's sound card: `--sound` gives it one")));
+    expect(eq(why({"run", "--kernel", "k", "--disk", ":qcow2"}), std::string("`:qcow2` is not <file>[:qcow2][:ro|:keep=<file>]")));
     expect(size_of("64K") == std::optional<std::uint64_t>(65536));
     expect(!size_of("") && !size_of("M") && !size_of("1.5G") && !size_of("99999999999999999999G"));
 }};

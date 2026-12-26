@@ -1,0 +1,24 @@
+# The providers of a machine's own monitors, input and sound (ohal's modules/display and modules/audio, without the windows and the
+# sound of a desktop), as static programs of Linux: for the machine the tests start, which has nothing but a loader.
+#   mcpp build --target x86_64-linux-musl --static        in this directory
+[package]
+namespace   = "luban"
+name        = "mvm-guest"
+version     = "0.1.0"
+description = "The providers of a machine's monitors, input and sound, for mvm's tests"
+license     = "Apache-2.0"
+
+[targets.openhal-display]
+kind = "bin"
+main = "src/display.cpp"
+
+[targets.openhal-audio]
+kind = "bin"
+main = "src/audio.cpp"
+
+[workspace.toolchain]
+default = "gcc@16.1.0"
+
+[dependencies]
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "58b6ef090f408876c62f5b08012ad6e917380296", default-features = false, features = ["monitors"] }
+openhal.audio   = { git = "https://github.com/luban-os/ohal.git", rev = "58b6ef090f408876c62f5b08012ad6e917380296", default-features = false, features = ["program"] }

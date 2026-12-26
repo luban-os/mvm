@@ -99,6 +99,15 @@ UTest Board__TheSerialPortIsTheSameInMemory{"Board.TheSerialPortIsTheSameInMemor
     expect(eq(kept, 65'536uz));
 }};
 
+UTest Board__MemoryADevicePlacesIsAboveTheMachines{"Board.MemoryADevicePlacesIsAboveTheMachines", tag{"board"}, clause{"MVM-DEVICES"}, [] {
+    constexpr std::uint64_t kGiB = 1ull << 30;
+    expect(eq(shared_at(kGiB, 0), cpu::kHighMemoryStart) and eq(shared_at(cpu::kLowMemoryEnd, kGiB), cpu::kHighMemoryStart + kGiB));
+    for (const std::uint64_t memory : {cpu::kLowMemoryEnd + 4096, 5 * kGiB, 64 * kGiB, 64 * kGiB + 4096}) {
+        const auto at = shared_at(memory, 0);
+        expect(at % kGiB == 0u and at >= cpu::kHighMemoryStart + memory - cpu::kLowMemoryEnd) << memory;
+    }
+}};
+
 UTest Board__APanicIsToldInMemoryToo{"Board.APanicIsToldInMemoryToo", tag{"board"}, clause{"MVM-ENDINGS"}, [] {
     Guest guest;
     expect(eq(guest.load(kPanicPage, 1), 1u)) << "a panic can be told";

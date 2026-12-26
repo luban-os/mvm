@@ -16,3 +16,7 @@ for arch in x86_64 aarch64; do
   done < <(find "target/$arch-openkal" -path '*/bin/*.oke')
   ls -l "$out/$arch" "$out/$arch/programs"
 done
+# What drives a machine's monitors and sound in the tests: programs of Linux for x86_64, which a machine of any system runs.
+(cd tests/guest && mcpp build --target x86_64-linux-musl --static)
+mkdir -p "$out/x86_64/programs/guest"
+for one in openhal-display openhal-audio; do cp "$(find tests/guest/target -type f -name "$one" -path '*/bin/*' | head -n 1)" "$out/x86_64/programs/guest/"; done

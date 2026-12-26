@@ -24,12 +24,17 @@ export MVM_E2E_KERNEL=…/vmlinuz                 # linux-kernel-virt's: virtio,
 export MVM_E2E_OPENARCH=…/switch                # openarch: examples/switch, --target x86_64-none-elf
 export MVM_E2E_OKRUN=…/bin/okrun                # a static okrun over openkal-linux 0.28.7 or later
 export MVM_E2E_IMAGE=…/e2e.oke                  # mcpp test --no-run -p apps/mvm --target x86_64-openkal
+export MVM_E2E_CARD=…/openhal-gpu               # ohal: mcpp build -p gpu; VK_DRIVER_FILES names the card's driver
+export MVM_E2E_GUEST=…/guest                    # openhal-display and openhal-audio of tests/guest, static programs of Linux
+export MVM_E2E_SOUND=1                          # where the kernel has CONFIG_SND_VIRTIO
 MTEST_HOST=linux-kvm mtest run --set full && MTEST_HOST=linux-kvm mtest gate --set full
 ```
 
 The first program of the Linux cases is made by the test; no initramfs is needed. The cases of shared
 directories give the machine this system's `/` as its root, read-only, and run its shell and its `gcc`
-inside. CI runs them on `ubuntu-24.04` (the job `kvm`, with `tools/ci/kvm.sh`) and fails when one is skipped.
+inside; those of the screen and of sound run openhal's own checks in the machine, over the providers that drive a
+Linux's monitors, input devices and sound card, and are the person outside who sees, types, hears and speaks; that of the graphics card runs its `vulkaninfo` (`vulkan-tools`) over Mesa's driver for a machine's card
+(`mesa-vulkan-drivers`). CI runs them on `ubuntu-24.04` (the job `kvm`, with `tools/ci/kvm.sh`) and fails when one is skipped.
 
 On Windows the job `whp` runs the images' cases with `openhal-cpu` and the Windows Hypervisor Platform
 (`tools/ci/whp.sh`): the same Linux, and the same static `okrun` of Linux as its first program. It fails when a

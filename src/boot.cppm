@@ -6,7 +6,7 @@ import std;
 import luban.mvm.board;
 import luban.mvm.spec;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 
 export namespace luban::mvm {
 
@@ -15,7 +15,7 @@ export namespace luban::mvm {
 // placed in this machine. `counter_hz` is how often a second the guest's time stamp counter counts, where
 // that is known (openhal §9.9).
 std::expected<openhal::cpu::Start, std::string> load(const MachineSpec& spec, const Images& images,
-                                                     std::span<const Slot> slots, const openhal::device::Memory& memory,
+                                                     std::span<const Slot> slots, const openhal::machine::Memory& memory,
                                                      std::uint64_t counter_hz = 0);
 
 }  // namespace luban::mvm
@@ -35,7 +35,7 @@ constexpr std::size_t kMostCommandLine = 4095;
 }  // namespace
 
 std::expected<openhal::cpu::Start, std::string> load(const MachineSpec& spec, const Images& images, std::span<const Slot> slots,
-                                                     const openhal::device::Memory& memory, std::uint64_t counter_hz) {
+                                                     const openhal::machine::Memory& memory, std::uint64_t counter_hz) {
     const auto boot = recognize(images.kernel);
     if (!boot) return std::unexpected(boot.error());
     if (*boot != spec.kernel.boot) return std::unexpected(std::format("the kernel is started the way of {}, not of {}", name_of(*boot), name_of(spec.kernel.boot)));

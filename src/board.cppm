@@ -20,6 +20,9 @@ inline constexpr std::size_t   kMostDevices = 64;
 inline constexpr std::uint64_t kDeviceRoom = 0x1000;
 // The place of a machine's device number `number`, which is less than `kMostDevices`.
 Slot slot_of(std::size_t number, std::uint64_t window);
+// Where memory a device places while the machine runs begins: above the machine's own, on a round address. `before` is what
+// devices before it were given there.
+std::uint64_t shared_at(std::uint64_t memory_bytes, std::uint64_t before);
 
 // The ports of an x86_64 machine. ACPI's sleep registers (hardware-reduced): the control byte is where
 // openhal fixes it, for a kernel that reads no tables; S5 is sleep type 0.
@@ -93,6 +96,12 @@ constexpr std::size_t kMostTyped = 65536;
 
 Slot slot_of(std::size_t number, std::uint64_t window) {
     return {kDevices + number * kDeviceRoom, window, kFirstLine + static_cast<std::uint32_t>(number % (kLines - kFirstLine))};
+}
+
+std::uint64_t shared_at(std::uint64_t memory_bytes, std::uint64_t before) {
+    constexpr std::uint64_t kRound = 1ull << 30;
+    const auto above = cpu::kHighMemoryStart + (memory_bytes - std::min(memory_bytes, cpu::kLowMemoryEnd));
+    return (above + kRound - 1) / kRound * kRound + before;
 }
 
 Board::Board(Serial serial, Now now) : serial_(std::move(serial)), now_(std::move(now)) {

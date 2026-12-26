@@ -9,7 +9,7 @@ import luban.mvm.board;
 import luban.mvm.boot;
 import luban.mvm.spec;
 import openhal.cpu;
-import openhal.device;
+import openhal.machine;
 
 export namespace luban::mvm {
 
@@ -26,7 +26,7 @@ struct Usage {
 // no machine is given.
 struct Parts {
     std::uintptr_t                                  processors { 0 };
-    std::vector<openhal::device::Device*>           devices;    // `share`s are given in the shares' order
+    std::vector<openhal::machine::Device*>           devices;    // `share`s are given in the shares' order
     std::function<void(std::span<const std::byte>)> serial;     // what the kernel writes to the serial port
     bool                                            wait_by_threads { false };    // as where openkal.event completes nothing
 };
@@ -254,8 +254,8 @@ private:
 
 struct Machine::State {
     struct Placed {
-        openhal::device::Device*      device {};
-        openhal::device::Description  is;
+        openhal::machine::Device*      device {};
+        openhal::machine::Description  is;
         Slot                          slot;
         std::atomic<std::uint32_t>*   status {};
         kal_handle                    interrupt {};
@@ -274,6 +274,8 @@ struct Machine::State {
     std::vector<Watched>                            watched;
     Board                                           board;
     std::deque<std::function<void()>>               pausing;
+    std::mutex                                      saying;     // one message to the provider at a time
+    std::deque<openhal::machine::Window::Done>       placing;    // asked of it and not yet answered, in their order
     bool                                            registers_in_memory { false };    // the board's, as on arm64
     std::optional<Ended>                            over;
     Usage                                           usage;
@@ -302,11 +304,14 @@ struct Machine::State {
         if (!region.empty()) kal_map_release(region.data(), region.size());
     }
 
-    bool say(const cpu::Message& message, const kal_handle* handle = nullptr) {
+    // From any thread. `then` is told whether what is asked was done.
+    bool say(const cpu::Message& message, const kal_handle* handle = nullptr, openhal::machine::Window::Done then = {}) {
         auto bytes = cpu::encode(message);
         kal_handle carried = handle ? *handle : kal_handle{};
         const kal_message out{sizeof(kal_message), bytes.data(), bytes.size(), &carried, handle ? 1u : 0u};
         kal_uintptr sent = 0;
+        const std::scoped_lock held{saying};
+        if (then) placing.push_back(std::move(then));
         return kal_conn_send(provider, &out, &sent) == kal_ok;    // a provider that has gone is found out at the next receive
     }
 
@@ -353,6 +358,28 @@ struct Machine::State {
 
     std::expected<void, std::vector<std::string>> make(const MachineSpec& spec, const Images& images, Parts& parts);
 
+    // The addresses of a device that places memory, `before` the bytes of those before it.
+    openhal::machine::Window window_of(std::uint64_t memory_bytes, std::uint64_t before, std::uint64_t bytes) {
+        return {.address = shared_at(memory_bytes, before), .bytes = bytes,
+                .place = [this](std::uint64_t address, std::uintptr_t memory, std::uint64_t length, openhal::machine::Window::Done done) {
+                    const kal_handle file{kal::kind::file, memory};
+                    say(cpu::Place{address, length}, &file, std::move(done));
+                },
+                .withdraw = [this](std::uint64_t address, openhal::machine::Window::Done done) { say(cpu::Withdraw{address}, nullptr, std::move(done)); }};
+    }
+    // The provider answered what a device asked; false where none did.
+    bool answered(bool done) {
+        openhal::machine::Window::Done then;
+        {
+            const std::scoped_lock held{saying};
+            if (placing.empty()) return false;
+            then = std::move(placing.front());
+            placing.pop_front();
+        }
+        then(done);
+        return true;
+    }
+
     // ── running it ──
 
     std::uint64_t memory_access(const cpu::Access& access) {
@@ -397,8 +424,10 @@ struct Machine::State {
                 pausing.pop_front();
                 if (then) then();
             }
+        } else if (std::holds_alternative<cpu::Done>(heard->message) && answered(true)) {
+            // A device's memory is where it asked for it, or gone from there.
         } else if (const auto* refused = std::get_if<cpu::Refused>(&heard->message)) {
-            return end({cpu::End::fault, refused->reasons.empty() ? "the processors' provider refused" : refused->reasons.front()});
+            if (!answered(false)) return end({cpu::End::fault, refused->reasons.empty() ? "the processors' provider refused" : refused->reasons.front()});
         } else {
             return end({cpu::End::fault, "the processors' provider said what it does not say"});
         }
@@ -440,7 +469,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
     for (const auto& [mode, boot] : {std::pair{cpu::Mode::x86_64_long, Boot::linux_x86_64}, std::pair{cpu::Mode::x86_32_protected, Boot::multiboot},
                                      std::pair{cpu::Mode::arm64_el1, Boot::linux_arm64}})
         if (std::ranges::contains(hello->modes, mode)) here.boots.push_back(boot);
-    std::vector<std::pair<openhal::device::Device*, openhal::device::Description>> offered;
+    std::vector<std::pair<openhal::machine::Device*, openhal::machine::Description>> offered;
     for (auto* device : parts.devices) offered.emplace_back(device, device->describe());
     for (const auto& [device, is] : offered) {
         if (is.name == "share") ++here.shares;
@@ -485,7 +514,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
     }
     region = {static_cast<std::byte*>(mapped), static_cast<std::size_t>(bytes)};
     const std::uint64_t low = std::min(memory_bytes, cpu::kLowMemoryEnd);
-    const openhal::device::Memory memory{region.first(low), region.subspan(low, memory_bytes - low), cpu::kHighMemoryStart};
+    const openhal::machine::Memory memory{region.first(low), region.subspan(low, memory_bytes - low), cpu::kHighMemoryStart};
 
     std::vector<Slot> slots;
     for (std::size_t i = 0; i < chosen.size(); ++i) slots.push_back(slot_of(i, offered[chosen[i]].second.window));
@@ -501,6 +530,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
 
     // The devices: an event for each way, and the registers the provider answers by itself.
     auto* registers = region.data() + memory_bytes;
+    std::uint64_t shared = 0;    // the bytes of addresses given to devices so far
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         const auto& [device, is] = offered[chosen[i]];
         auto& p = placed.emplace_back(Placed{.device = device, .is = is, .slot = slots[i],
@@ -523,6 +553,10 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
             if (!at) continue;
             const auto done = request<cpu::Done>(link, cpu::Register{p.slot.base + *at, kind, static_cast<std::uint32_t>(4 * i)});
             if (!done) return std::unexpected(done.error());
+        }
+        if (is.shared) {
+            device->window(window_of(memory_bytes, shared, is.shared));
+            shared += is.shared;
         }
         device->attach(memory, {p.status, [this, i] {
             const std::uint64_t one = 1;

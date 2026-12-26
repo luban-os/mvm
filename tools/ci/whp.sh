@@ -26,6 +26,8 @@ export MVM_E2E_PROVIDER=$(cygpath -w "$provider")
 export MVM_E2E_KERNEL=$(cygpath -w "$kernel")
 export MVM_E2E_OKRUN=$(cygpath -w "$work/loader/okrun")
 export MVM_E2E_IMAGE=$(cygpath -w "$images/mvm-program-e2e.oke")
+export MVM_E2E_GUEST=$(cygpath -w "$images/programs/guest")
+if grep -q '^CONFIG_SND_VIRTIO=y' "$(dirname "$kernel")/config"; then export MVM_E2E_SOUND=1; fi
 export MVM_E2E_OPENARCH=$(cygpath -w "$images/programs/openarch-switch")
 
 status=0

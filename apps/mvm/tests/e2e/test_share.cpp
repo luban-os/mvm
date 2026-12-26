@@ -1,6 +1,7 @@
 // Directories shared with a Linux by `mvm run`, with processors (MVM_E2E_PROVIDER, MVM_E2E_KERNEL): the guest's
 // root is this system's `/`, read-only and steady, and its first program is a script of the case's own,
-// run by this system's shell. What the guest must find or do is said by the same commands outside.
+// run by this system's shell. What the guest must find or do is said by the same commands outside. With a provider of
+// graphics cards (MVM_E2E_CARD) and this system's Vulkan for a machine, its programs find the card.
 import std;
 import mcpplibs.mtest;
 import mcpplibs.os.env;
@@ -17,6 +18,7 @@ namespace {
 const capability provider{"processors", {.env = {{"MVM_E2E_PROVIDER", "*"}}}};
 const capability a_linux{"linux-kernel", {.env = {{"MVM_E2E_KERNEL", "*"}}}};
 const capability a_root{"linux-root", {.path = {"/bin/sh"}}};
+const capability a_card{"graphics-card", {.env = {{"MVM_E2E_CARD", "*"}}, .path = {"/usr/bin/vulkaninfo"}}};
 const capability a_compiler{"gcc", {.path = {"/usr/bin/gcc"}}};
 
 // A directory of the case's own, removed with it.
@@ -81,7 +83,7 @@ struct Share {
 
 // Runs `script` as the first program of a machine with this system as its root, the shares mounted in
 // the guest at the paths they have here. The program is held to 1024 descriptors.
-Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std::string& script) {
+Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std::string& script, const std::vector<std::string>& more = {}) {
     const auto* given = std::getenv("MCPP_BIN_MVM");
     if (!given) skip("the program is given by `mcpp test`");
     std::string first = "#!/bin/sh\nexport PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C\nmount -t proc proc /proc\n"
@@ -96,6 +98,7 @@ Said inside(const Scratch& scratch, const std::vector<Share>& shares, const std:
     arguments.insert(arguments.end(), {given, "run", "--kernel", std::getenv("MVM_E2E_KERNEL"), "--processors", "4",
                                        "--memory", "1G", "--provider", std::getenv("MVM_E2E_PROVIDER"), "--share", "root=/:steady"});
     for (const auto& share : shares) arguments.insert(arguments.end(), {"--share", share.name + "=" + share.directory + share.mode});
+    arguments.append_range(more);
     arguments.insert(arguments.end(), {"--append", std::format("console=hvc0 reboot=k panic=-1 quiet root=root rootfstype=virtiofs ro init={}",
                                                                (scratch.at / "init.sh").string())});
     os::process::spawn_options options;
@@ -271,4 +274,24 @@ UTest Share__ManyFilesAreOpenedOneAfterAnother{"Share.ManyFilesAreOpenedOneAfter
     expect(fatal(eq(ran.status, 0))) << last(ran.out);
     expect(eq(number_after(ran.out, "R bytes "), 100000ll)) << last(ran.out);
     std::println("100000 files opened and read in {} ms", number_after(ran.out, "R took "));
+}};
+
+// Two programs at once, each with a provider of its own, and what they find is this system's card. The driver is the one
+// this system has for a machine's virtio card, whatever other cards' it has.
+UTest Card__ALinuxsProgramsHaveOne{"Card.ALinuxsProgramsHaveOne", tag{"card"}, clause{"MVM-LINUX-CARD"}, provider, a_linux, a_root, a_card, [] {
+    const Scratch scratch;
+    const auto said = inside(scratch, {},
+                             "mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null\n"
+                             "export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/virtio_icd*.json) VK_LOADER_LAYERS_DISABLE='~implicit~' HOME=/tmp XDG_RUNTIME_DIR=/tmp\n"
+                             "for i in 1 2; do vulkaninfo --summary > /tmp/$i 2>&1 & done; wait\n"
+                             "for i in 1 2; do sed -n 's/^.*deviceName *= */R card /p' /tmp/$i; done\n"
+                             "vulkaninfo > /tmp/all 2>&1; echo \"R whole $? $(grep -c memoryTypes /tmp/all)\"\n"
+                             "echo \"R nodes $(ls /dev/dri | tr '\\n' ' ')\"; tail -n 3 /tmp/1",
+                             {"--card", std::getenv("MVM_E2E_CARD")});
+    expect(eq(said.status, 0));
+    const auto count = [&](std::string_view what) {
+        return std::ranges::distance(std::views::split(said.out, what)) - 1;
+    };
+    expect(eq(count("R card Virtio-GPU Venus ("), 2)) << last(said.out);
+    expect(eq(count("R whole 0 "), 1) and eq(count("R nodes card0 renderD128"), 1)) << last(said.out);
 }};
