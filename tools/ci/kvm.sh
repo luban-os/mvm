@@ -9,8 +9,10 @@ work="$(mktemp -d)"
 
 bash tools/ci/ohal.sh "$work/ohal"
 (cd "$work/ohal" && mcpp build -p cpu && mcpp build -p gpu)
+# The machine's own root has Mesa's driver for a machine's card; the driver out here is one the provider can load, xlings'.
 sudo apt-get update -q && sudo apt-get install -q -y mesa-vulkan-drivers vulkan-tools
-software=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+xlings install -y mesa-lavapipe
+software=$(find "$HOME/.xlings/data/xpkgs/xim-x-mesa-lavapipe" -name 'lvp_icd*.json' | head -n 1)
 
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 bash tools/ci/openarch.sh "$work/switch"
