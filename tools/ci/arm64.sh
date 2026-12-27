@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 alpine=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64
-okrun=$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)
+okrun=$(sed -n 's/^okrun *= *"\([^"]*\)".*/\1/p' xlings.toml)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

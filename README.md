@@ -37,7 +37,7 @@ its system, beside `mvm`, on `PATH`, or named by `--provider`.
 ## Build and test
 
 ```bash
-xlings install                                  # the tools of .xlings.json
+xlings install                                  # the tools of xlings.toml
 mcpp test --workspace                           # natively
 mcpp test --workspace --target x86_64-openkal   # the same tests as an ok image
 ```
