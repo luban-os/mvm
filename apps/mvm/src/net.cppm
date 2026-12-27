@@ -1,5 +1,6 @@
 // luban.mvm.program.net: the guest's network card, openhal.virtio.net over openhal.net.user, and who decides what
-// leaves by it: `mvm` itself by what `--net` said, or whoever started it, who then opens every connection.
+// leaves by it: `mvm` itself by what `--net` said, or whoever started it, who then opens every connection, and brings
+// the guest those that others open to it.
 export module luban.mvm.program.net;
 
 import std;
@@ -21,6 +22,8 @@ public:
     explicit NetworkCard(openhal::net::user::Options options);
 
     openhal::machine::Device& device() { return card_; }
+    // Whoever its owner brings to the guest.
+    openhal::net::user::Network& network() { return network_; }
 
 private:
     openhal::virtio::Net        card_;

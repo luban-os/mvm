@@ -717,6 +717,25 @@ child net_guest{"net-guest", [](std::vector<std::string>) {
     return 0;
 }};
 
+// The first program of a machine that others come to: it says by a datagram that it is there, answers one connection to
+// port 80, and answers a datagram.
+child joined_guest{"joined-guest", [](std::vector<std::string>) {
+    const auto made = kal::conn::listen(kal::conn::stream, kal::conn::at(endpoint_of("0.0.0.0", 80)));
+    const auto opened = kal::datagram::open(endpoint_of("0.0.0.0", 7412));
+    if (made.e != kal_ok || opened.e != kal_ok) return 1;
+    const std::string_view here = "here";
+    say_line(std::format("told {}", kal::datagram::send_to(opened.d, here.data(), here.size(), endpoint_of("10.77.0.9", 7412))));
+    const auto came = kal::conn::accept(made.l);
+    const auto from = kal::conn::peer(came.c).ep;
+    say_line(std::format("from {}.{}.{}.{} for {}", from.addr[0], from.addr[1], from.addr[2], from.addr[3], answer_one(came.c)));
+    std::array<char, 64> bytes;
+    const auto got = kal::datagram::recv_from(opened.d, bytes.data(), bytes.size());
+    say_line(std::format("sent {}", std::string_view(bytes.data(), got.n)));
+    kal::datagram::send_to(opened.d, bytes.data(), got.n, got.from);
+    say_line("done");
+    return 0;
+}};
+
 // The first program of a machine started by hand with `--net loopback:<first> --net localhost:<second>`.
 child net_guest_by_hand{"net-guest-by-hand", [](std::vector<std::string>) {
     std::uint16_t first = 0, second = 0;
@@ -1348,6 +1367,79 @@ UTest Program__ALinuxsConnectionsAreAskedOfWhoStartedIt{"Program.ALinuxsConnecti
     std::ranges::sort(expected);
     std::ranges::sort(wanted);
     expect(wanted == expected) << std::ranges::to<std::string>(std::views::join_with(wanted, ' '));
+}};
+
+UTest Program__WhoeverStartedALinuxBringsItConnections{"Program.WhoeverStartedALinuxBringsItConnections", tag{"program"},
+                                                        clause{"MVM-LINUX-JOINED"}, provider, a_linux, a_loader, an_image, [] {
+    const Scratch scratch;
+    auto initrd = loader_for(scratch.at, "", "joined-guest");
+    auto kernel = os::file::open(std::getenv("MVM_E2E_KERNEL"));
+    expect(fatal(kernel.has_value()));
+    Router router{{"serve", "--provider", std::getenv("MVM_E2E_PROVIDER")}};
+    router.welcome();
+    router.open(7, "machine/console");
+    router.open(8, "machine/control");
+    // Before there is a machine nobody can be come to, and what was brought is released.
+    const auto bring = [&](std::uint32_t channel, std::string_view port) {
+        const auto pair = kal::conn::pair(kal::conn::stream);
+        expect(fatal(pair.e == kal_ok));
+        std::array<kal_handle, 1> theirs {kal_handle{kal::kind::stream, kal::conn::stream_of(pair.b).h}};
+        router.call(channel, "network/open", Fields{{"from", "10.77.0.3"}, {"port", std::string(port)}}, theirs);
+        kal::conn::close(pair.b);
+        return pair.a;
+    };
+    const auto ended = [](kal_conn connection) {
+        char one = 0;
+        const bool over = kal_stream_read(kal::conn::stream_of(connection), &one, 1) <= 0;
+        kal::conn::close(connection);
+        return over;
+    };
+    const auto early = bring(1, "80");
+    expect(eq(reason_of(router.await(Kind::reply, 1)), std::string("not-found: the machine has no network card")));
+    expect(ended(early));
+
+    std::array<kal_handle, 3> handles {kal_handle{kal::kind::file, kernel->handle()}, kal_handle{kal::kind::file, initrd.handle()},
+                                       kal_handle{kal::kind::dir, directory(scratch.at / "first").h}};
+    Fields asked {{"memory", "536870912"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"}, {"initial-files", "1"},
+                  {"network", "1"}, {"datagrams", "1"}};
+    asked.add("share", "first:ro");
+    router.call(2, "machine/start", asked, handles);
+    kal_close(handles[2]);
+    expect(fatal(eq(reason_of(router.await(Kind::reply, 2)), std::string("reply"))));
+
+    // It says that it is there; by then it takes connections at 80, and at no other port.
+    const auto told = router.await(Kind::event, 0);
+    expect(fatal(told.has_value()));
+    const auto first = openbus::open_envelope(told->payload);
+    expect(fatal(first && first->fields.value("path") == "network/datagram")) << router.console;
+    expect(eq(first->fields.value("to"), std::string("10.77.0.9")) && eq(first->fields.number("port"), 7412) && eq(first->fields.number("from-port"), 7412));
+    expect(eq(first->body, std::string("here")));
+    const auto refused = bring(3, "81");
+    expect(eq(reason_of(router.await(Kind::reply, 3)), std::string("not-found: the guest takes no connection there")));
+    expect(ended(refused));
+    const auto taken = bring(4, "80");
+    std::string body;
+    std::jthread asks([&] {    // the guest's side answers only what it is asked, and the case reads its frames meanwhile
+        send_all(taken, "GET /it HTTP/1.0\r\n\r\n");
+        std::array<char, 256> part;
+        for (kal_intptr n = 0; (n = kal_stream_read(kal::conn::stream_of(taken), part.data(), part.size())) > 0;) body.append(part.data(), static_cast<std::size_t>(n));
+        kal::conn::close(taken);
+    });
+    expect(eq(reason_of(router.await(Kind::reply, 4)), std::string("reply")));
+    asks.join();
+    expect(body.ends_with("the content of /it\n")) << body;
+    Fields to_it {{"path", "network/datagram"}, {"from", "10.77.0.3"}, {"from-port", "6000"}, {"port", "7412"}};
+    static_cast<void>(router.send(Kind::event, 0, openbus::address(to_it, "echo")));
+    const auto back = router.await(Kind::event, 0);
+    expect(fatal(back.has_value()));
+    const auto second = openbus::open_envelope(back->payload);
+    expect(eq(second->fields.value("to"), std::string("10.77.0.3")) && eq(second->fields.number("port"), 6000) && eq(second->body, std::string("echo")));
+    const auto over = router.await(Kind::event, 0);
+    expect(fatal(over.has_value()));
+    expect(eq(openbus::open_envelope(over->payload)->fields.value("how"), std::string("powered off")));
+    for (const std::string_view line : {"told 4", "from 10.77.0.3 for /it", "sent echo", "done"})
+        expect(router.control.contains(std::format("{}\n", line))) << line << "\nof:\n" << router.control << router.console;
+    static_cast<void>(router.program.wait());
 }};
 
 UTest Program__ALinuxByHandReachesWhatWasSaid{"Program.ALinuxByHandReachesWhatWasSaid", tag{"program"}, clause{"MVM-LINUX-NETWORK"},

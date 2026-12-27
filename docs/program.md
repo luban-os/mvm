@@ -161,6 +161,8 @@ node, which then offers:
 | `machine/start` | call | makes and runs the machine; answered with a reply, or an error with every `reason`, after which nothing that was started for it is left |
 | `machine/give` | call | `share`, `name`, and the handle of a directory: a share said to be `:several` holds it by that name from now on |
 | `machine/withdraw` | call | `share`, `name`: it holds it no more, and nothing in the machine reaches into it when the reply comes |
+| `network/open` | call | `from`, `port`, and the handle of a stream: a connection from that address to the guest's port. The reply comes when the guest took it, an error when it did not |
+| `network/datagram` | event, both ways | a datagram: to the guest from `from`, `from-port` to its `port`; of the guest from its `from-port` to `to`, `port`. The value is its bytes |
 | `machine/pause`, `resume`, `power-off` | call | the reply to `pause` comes when no processor runs |
 | `machine/console` | stream | what the kernel writes; kept (the last 1 MiB) until the stream is open |
 | `machine/control` | stream | the bytes of the guest's port `/dev/virtio-ports/org.openhal.control`, both ways |
@@ -184,6 +186,7 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `display` = `1` | then a handle: a connection to a provider of displays (openhal §6), as `--display` has one |
 | `sound` = `1` | then a handle: a connection to a provider of sound (openhal §5), which was given `record` or not |
 | `network` = `1` | a network card whose connections the other end opens; no handle |
+| `datagrams` = `1` | with `network`: what the guest sends by UDP is the other end's too, also what it sends to all of its network |
 
 With `network` and with `card`, `mvm` opens and starts nothing itself, and its process needs neither a network nor
 the system's cards: for each connection the guest makes, and for each program of it that uses the card after the
@@ -196,9 +199,10 @@ first, it calls the other end, on the same connection:
 
 `host` is the name the guest looked up: each name is answered, without asking a resolver, by an address of its
 own out of `198.18.0.0/15`, so that a connection to that address is a connection to that name. A guest that goes
-by number is asked about by the number, and the gateway as `127.0.0.1`. No datagram leaves but the questions for
-names, which are answered here. The calls are on channels from 256 on, and several may wait at once; the other
-end decides, and writes down what it decides.
+by number is asked about by the number, and the gateway as `127.0.0.1`. The questions for names are answered here, and no other
+datagram leaves without `datagrams`. The calls are on channels from 256 on, and several may wait at once; the other
+end decides, and writes down what it decides. Machines whose other end is one are on one network where it opens to one of them what another
+asks for: nothing listens on this system for that, and no frame of one reaches another.
 
 The process ends when its machine has, after `machine/ended`, with the status above; a connection that
 closes turns the machine off.
