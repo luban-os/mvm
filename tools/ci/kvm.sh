@@ -18,7 +18,7 @@ kernel=$(bash tools/ci/linux.sh "$work/linux")
 bash tools/ci/openarch.sh "$work/switch"
 
 # The program itself, not the entry on PATH that starts it: it is the whole of a machine's initial files.
-okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)"
+okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^okrun *= *"\([^"]*\)".*/\1/p' xlings.toml)"
 
 mcpp test --no-run -p apps/mvm --target x86_64-openkal
 (cd tests/guest && mcpp build --target x86_64-linux-musl --static)

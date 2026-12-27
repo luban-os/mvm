@@ -3,3 +3,6 @@ compile_commands.json
 .mtest/
 .cache/
 mcpp.lock
+# What `xlings install` makes here; xlings.toml states exact releases, and a lock has those of one platform only.
+.xlings/
+xlings.lock

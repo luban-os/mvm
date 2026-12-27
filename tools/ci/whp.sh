@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 images=$(cd "${1:?usage: whp.sh <images>}" && pwd)
 work=$(mktemp -d)
-okrun=$(sed -n 's/^ *"okrun": *"\([^"]*\)".*/\1/p' .xlings.json)
+okrun=$(sed -n 's/^okrun *= *"\([^"]*\)".*/\1/p' xlings.toml)
 
 bash tools/ci/ohal.sh "$work/ohal"
 (cd "$work/ohal" && mcpp build -p cpu)
