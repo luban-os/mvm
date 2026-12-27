@@ -1140,6 +1140,8 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
                   {"owner", "1000:1000"}};
     constexpr std::chrono::seconds kAhead = std::chrono::days{40};
     asked.add("share", "first:ro").add("share", "given:ro").add("share", "work").add("clock", std::to_string(kAhead.count()));
+    const auto now   = [] { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()).time_since_epoch(); };
+    const auto began = now();
     const auto since = std::chrono::steady_clock::now();
     router.call(1, "machine/start", asked, handles);
     for (std::size_t i = 2; i < handles.size(); ++i) kal_close(handles[i]);
@@ -1175,8 +1177,7 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
     expect(router.console.contains("first: exit 7")) << router.console;
     // Its clock is as far apart from this system's as was asked.
     const auto date = std::chrono::seconds{std::strtoll(said.c_str() + std::min(said.find("date "), said.size() - 5) + 5, nullptr, 10)} - kAhead;
-    const auto now  = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()).time_since_epoch();
-    expect(date <= now + std::chrono::seconds{2} && date >= now - std::chrono::minutes{1}) << date << " and " << now;
+    expect(date >= began - std::chrono::seconds{2} && date <= now() + std::chrono::seconds{2}) << date << " and " << began << " to " << now();
     std::string made;
     std::getline(std::ifstream(scratch.at / "work" / "made"), made);
     expect(eq(made, std::string("from inside")));
