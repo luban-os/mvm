@@ -487,6 +487,8 @@ private:
             if (const auto given_to = owner_of(said)) owner = *given_to;
             else why.push_back(std::format("`{}` is not <uid>:<gid>", said));
         }
+        const std::chrono::seconds ahead{asked.number("clock")};
+        if (std::chrono::abs(ahead) > kFarthest) why.push_back("a clock is at most forty years apart");
         MachineSpec spec;
         spec.processors = static_cast<std::uint32_t>(std::clamp<std::int64_t>(asked.number("processors", 1), 0, 0xffffffff));
         spec.memory_bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(asked.number("memory", 512ll << 20), 0));
@@ -601,7 +603,7 @@ private:
         if (speaker_) speaker_->put(devices);
         auto machine = Machine::start(spec, {kernel, initial_files},
                                       {.processors = processors, .devices = std::move(devices),
-                                       .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
+                                       .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }, .now = clock_ahead(ahead)});
         if (!machine) return refuse(machine.error());
         machine_.emplace(std::move(*machine));
         started_ = true;

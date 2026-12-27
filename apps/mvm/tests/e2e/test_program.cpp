@@ -423,6 +423,9 @@ child first_guest{"first-guest", [](std::vector<std::string>) {
     std::getline(std::ifstream("/proc/self/cgroup"), group);
     say("note " + note);
     say("group " + group);
+    std::string date;    // as the machine's clock says it, whatever the kernel made of that
+    std::getline(std::ifstream("/sys/class/rtc/rtc0/since_epoch"), date);
+    say("date " + date);
     // A shared tree written by a user that is not 0: its files are said to be that user's (`owner`).
     say(std::format("writes {} {} {} {}", writes("/data/new"), writes("/work/made"), writes("/scratch/new"), writes("/.first/new")));
     say("loopback " + over_loopback("there and back"));
@@ -1107,7 +1110,7 @@ UTest Program__ALinuxIsRunByHand{"Program.ALinuxIsRunByHand", tag{"program"}, cl
     std::println("first program ready after {:.0f} ms", ready);
 }};
 
-UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheLoader", tag{"program"}, clause{"MVM-FIRST-PROGRAM"},
+UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheLoader", tag{"program"}, clause{"MVM-FIRST-PROGRAM"}, clause{"MVM-CLOCK"},
                                                provider, a_linux, a_loader, an_image, [] {
     const Scratch scratch;
     for (const std::string_view name : {"given", "work"}) std::filesystem::create_directory(scratch.at / name);
@@ -1135,7 +1138,8 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
                                        kal_handle{kal::kind::dir, directory(scratch.at / "work").h}};
     Fields asked {{"memory", "536870912"}, {"command-line", "console=hvc0 reboot=k panic=-1 quiet"}, {"initial-files", "1"},
                   {"owner", "1000:1000"}};
-    asked.add("share", "first:ro").add("share", "given:ro").add("share", "work");
+    constexpr std::chrono::seconds kAhead = std::chrono::days{40};
+    asked.add("share", "first:ro").add("share", "given:ro").add("share", "work").add("clock", std::to_string(kAhead.count()));
     const auto since = std::chrono::steady_clock::now();
     router.call(1, "machine/start", asked, handles);
     for (std::size_t i = 2; i < handles.size(); ++i) kal_close(handles[i]);
@@ -1169,6 +1173,10 @@ UTest Program__ALinuxsFirstProgramIsTheLoader{"Program.ALinuxsFirstProgramIsTheL
         expect(said.contains(std::format("{}\n", line))) << line << "\nof:\n" << said << router.console;
     expect(eq(std::ranges::distance(std::views::split(std::string_view(said), std::string_view("\nvariable "))), 2z)) << said;
     expect(router.console.contains("first: exit 7")) << router.console;
+    // Its clock is as far apart from this system's as was asked.
+    const auto date = std::chrono::seconds{std::strtoll(said.c_str() + std::min(said.find("date "), said.size() - 5) + 5, nullptr, 10)} - kAhead;
+    const auto now  = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()).time_since_epoch();
+    expect(date <= now + std::chrono::seconds{2} && date >= now - std::chrono::minutes{1}) << date << " and " << now;
     std::string made;
     std::getline(std::ifstream(scratch.at / "work" / "made"), made);
     expect(eq(made, std::string("from inside")));

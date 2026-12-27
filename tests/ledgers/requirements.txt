@@ -34,7 +34,7 @@ MVM-DEVICES
 MVM-SERIAL
 
 # a kernel reads the date in UTC from the machine's clock: a PC's on x86_64, a PL031 on arm64; it is told of either
-# where its machine is described
+# where its machine is described; the clock may be as far apart from this system's as the caller says
 MVM-CLOCK
 
 # how a machine ended is told: powered off, reset, crashed, stopped or a fault, and why

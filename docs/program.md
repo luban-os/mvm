@@ -10,6 +10,7 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
         [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
         [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:qcow2][:ro|:keep=<file>]]
         [--card <program>|here] [--display <program>|here] [--sound <program>|here] [--microphone]
+        [--clock <+|-><n><s|m|h|d>]
 ```
 
 - The kernel is a Linux (`vmlinuz` for x86_64, `Image` for arm64), or an image with a multiboot header that
@@ -25,6 +26,9 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
 - The kernel has a console, a random source, a virtio-fs device for each `--share`, a disk for each `--disk`,
   a network card where there is a `--net`, a graphics card where there is a `--card`, a screen, a keyboard, a pointer and a
   touch screen where there is a `--display`, and a sound card where there is a `--sound`.
+
+- Its clock says this computer's date, `--clock` as far ahead or behind as is said (`+40d`, `-90m`; forty years at most), so that
+  what happens after some days can be seen today. A program of the machine cannot set it.
 
 ## Shared directories
 
@@ -180,6 +184,7 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `initial-files` = `1` | then a handle: the files the kernel starts with |
 | `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory; or `<name>:several`, without one, whose directories are given while the machine runs |
 | `owner` | `<uid>:<gid>`: whom the files of every share belong to inside; `0:0` unless said |
+| `clock` | how many seconds the machine's clock is ahead of this computer's, a number below 0 where it is behind; 0 unless said, forty years at most |
 | `disks` (repeated) | `rw`, `ro` or `keep`, then `:qcow2` where the file is one, and for each then a handle: the disk's file; after that of a `keep`, one for the file that keeps changes. A refusal names a disk by its place: `disk 1` |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
 | `card` = `1` | then a handle: a connection to a provider of graphics cards nobody has spoken to (openhal §11), for the guest's first program that uses the card |

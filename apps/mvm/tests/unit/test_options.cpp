@@ -23,7 +23,8 @@ UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{
     const auto command = said({"run", "--kernel", "vmlinuz", "--initrd", "init.cpio", "--append", "quiet", "--processors", "4",
                                "--memory", "2G", "--share", "app=/srv/app", "--share", "tools=C:\\tools:ro", "--share", "root=/:steady",
                                "--owner", "1000:100", "--provider", "kvm", "--card", "here", "--display", "/bin/shows",
-                               "--sound", "here", "--microphone", "--disk", "a.img", "--disk", "b.qcow2:qcow2:ro", "--disk", "c:qcow2:keep=d"});
+                               "--sound", "here", "--microphone", "--disk", "a.img", "--disk", "b.qcow2:qcow2:ro", "--disk", "c:qcow2:keep=d",
+                               "--clock", "+40d"});
     expect(fatal(command.has_value())) << command.error_or("");
     const auto& run = std::get<Run>(*command);
     expect(eq(run.kernel, std::string("vmlinuz")));
@@ -39,6 +40,7 @@ UTest Options__AMachineIsAskedForByHand{"Options.AMachineIsAskedForByHand", tag{
     expect(run.disks[1].path == "b.qcow2" && run.disks[1].format == "qcow2" && !run.disks[1].write);
     expect(run.disks[2].path == "c" && run.disks[2].format == "qcow2" && run.disks[2].changes == "d");
     expect(run.owner.user == 1000u && run.owner.group == 100u);
+    expect(run.ahead == std::chrono::days{40});
     expect(fatal(run.shares.size() == 3u));
     expect(run.shares[0].path == "/srv/app" && run.shares[0].tag == "app" && run.shares[0].write);
     expect(run.shares[1].path == "C:\\tools" && run.shares[1].tag == "tools" && !run.shares[1].write && !run.shares[1].steady);
@@ -67,6 +69,10 @@ UTest Options__WhatIsNotUnderstoodIsSaid{"Options.WhatIsNotUnderstoodIsSaid", ta
     expect(eq(why({"run", "--kernel", "k", "--share", "a=/b:several"}), std::string("`a=/b:several` is not <name>=<directory>[:ro|:steady]"))) << "nobody gives it one by hand";
     expect(eq(why({"run", "--kernel", "k", "--microphone"}), std::string("`--microphone` is of a machine's sound card: `--sound` gives it one")));
     expect(eq(why({"run", "--kernel", "k", "--disk", ":qcow2"}), std::string("`:qcow2` is not <file>[:qcow2][:ro|:keep=<file>]")));
+    expect(eq(why({"run", "--kernel", "k", "--clock", "tomorrow"}), std::string("`tomorrow` is not how far a clock is apart: +40d, -90m")));
+    using namespace std::chrono_literals;
+    expect(apart_of("-90m") == -90min && apart_of("+7s") == 7s && apart_of("+14600d") == kFarthest);
+    for (const std::string_view none : {"", "+", "+d", "40d", "+40", "+4.5h", "+-3h", "+14601d", "+99999999999d"}) expect(!apart_of(none)) << none;
     expect(size_of("64K") == std::optional<std::uint64_t>(65536));
     expect(!size_of("") && !size_of("M") && !size_of("1.5G") && !size_of("99999999999999999999G"));
 }};

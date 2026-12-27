@@ -63,6 +63,7 @@ struct Run {
     Owner                        owner;
     Reach                        net;    // no network card where it names nothing
     std::vector<DiskAsked>       disks;    // in the guest's order
+    std::chrono::seconds         ahead {};    // of this computer's time its clock is
 };
 
 struct Serve {
@@ -80,6 +81,13 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
 // `<uid>:<gid>`.
 std::optional<Owner> owner_of(std::string_view text);
 
+// How far a clock is apart from this computer's: `+` or `-`, a number, and s, m, h or d; up to forty years, within which every clock
+// a machine has can say the date.
+inline constexpr std::chrono::seconds kFarthest = std::chrono::days{14'600};
+std::optional<std::chrono::seconds> apart_of(std::string_view text);
+// What such a clock says: seconds since 1970, UTC.
+std::function<std::int64_t()> clock_ahead(std::chrono::seconds by);
+
 // A size: a number of bytes, or one with K, M or G (of 1024).
 std::optional<std::uint64_t> size_of(std::string_view text);
 
@@ -88,6 +96,7 @@ inline constexpr std::string_view kUsage =
     "        [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]\n"
     "        [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:qcow2][:ro|:keep=<file>]]\n"
     "        [--card <program>|here] [--display <program>|here] [--sound <program>|here] [--microphone]\n"
+    "        [--clock <+|-><n><s|m|h|d>]\n"
     "mvm serve [--provider <program>] [--card <program>]    a machine told what to do over openbus on standard input\n";
 
 }  // namespace luban::mvm::program
@@ -193,6 +202,20 @@ std::optional<std::uint64_t> size_of(std::string_view text) {
     return *value << shift;
 }
 
+std::optional<std::chrono::seconds> apart_of(std::string_view text) {
+    using namespace std::chrono;
+    if (text.size() < 3 || (text.front() != '+' && text.front() != '-')) return std::nullopt;
+    constexpr std::pair<char, seconds> kUnits[] = {{'s', seconds{1}}, {'m', minutes{1}}, {'h', hours{1}}, {'d', days{1}}};
+    const auto unit = std::ranges::find(kUnits, text.back(), &std::pair<char, seconds>::first);
+    const auto n    = number<std::uint32_t>(text.substr(1, text.size() - 2));
+    if (unit == std::end(kUnits) || !n || *n > kFarthest / unit->second) return std::nullopt;
+    return text.front() == '-' ? -unit->second * *n : unit->second * *n;
+}
+
+std::function<std::int64_t()> clock_ahead(std::chrono::seconds by) {
+    return [by] { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now() + by).time_since_epoch().count(); };
+}
+
 std::expected<Command, std::string> parse(std::span<const std::string> arguments) {
     if (arguments.empty() || arguments[0] == "help" || arguments[0] == "--help") return Help{};
     const std::string& verb = arguments[0];
@@ -204,7 +227,8 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
                            || (verb == "run" && (option == "--kernel" || option == "--initrd" || option == "--append"
                                                  || option == "--share" || option == "--owner" || option == "--processors"
                                                  || option == "--memory" || option == "--net" || option == "--disk"
-                                                 || option == "--display" || option == "--sound" || option == "--microphone"));
+                                                 || option == "--display" || option == "--sound" || option == "--microphone"
+                                                 || option == "--clock"));
         if (!known) return std::unexpected(std::format("`mvm {}` has no `{}`", verb, option));
         if (option == "--microphone") {
             run.microphone = true;
@@ -241,6 +265,10 @@ std::expected<Command, std::string> parse(std::span<const std::string> arguments
             const auto n = size_of(value);
             if (!n) return wrong("a size");
             run.memory_bytes = *n;
+        } else if (option == "--clock") {
+            const auto ahead = apart_of(value);
+            if (!ahead) return wrong("how far a clock is apart: +40d, -90m");
+            run.ahead = *ahead;
         } else {
             const auto share = shared(value);
             if (!share) return wrong("<name>=<directory>[:ro|:steady]");
