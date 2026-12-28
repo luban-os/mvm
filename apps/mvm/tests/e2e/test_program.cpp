@@ -183,7 +183,7 @@ struct Router {
     void welcome() {
         const auto hello = next();
         expect(fatal(hello && hello->is(Kind::hello)));
-        expect(eq(Fields::decode(hello->payload)->value("openbus"), std::string("0.2")));
+        expect(eq(Fields::decode(hello->payload)->value("openbus"), std::string(openbus::kVersion)));
         expect(send(Kind::welcome, hello->channel, Fields{{"router", "test"}}.encode()));
     }
 };
