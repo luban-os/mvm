@@ -155,7 +155,7 @@ powered off: the status of `mvm` is the machine's, not the program's.
 
 ## Over a connection
 
-`mvm serve [--provider <program>] [--card <program>]` is a node of [openbus](https://github.com/luban-os/base) 0.2 on the
+`mvm serve [--provider <program>] [--card <program>]` is a node of [openbus](https://github.com/luban-os/base) 0.3 on the
 connection given as its standard input: a message connection that carries handles. The bytes of the
 messages are openbus' frames; a long frame goes over several. The other end is the router: it welcomes the
 node, which then offers:
