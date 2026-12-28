@@ -16,7 +16,7 @@ provider=$(find "$work/ohal/target" -type f -name openhal-cpu.exe -path '*/bin/*
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 curl -fsSL --retry 5 --retry-all-errors -o "$work/okrun.zip" \
   "https://github.com/openkal-org/openkal-image/releases/download/$okrun/okrun-$okrun-linux-x86_64.zip"
-bash tools/ci/checked.sh "$work/okrun.zip" 927806ae384a764c971e7125809ab39394a2ee7fb25c7fbe0b54694ca78a6663
+bash tools/ci/checked.sh "$work/okrun.zip" 910ccfdfa4c3d4a5536d8f28b86e40c2ae9e410752d08da49b6f4d96edaf54a4
 # Windows' own tar reads a zip; Git Bash, where this runs, has no unzip.
 mkdir "$work/loader"
 "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/okrun.zip")" -C "$(cygpath -w "$work/loader")" \
