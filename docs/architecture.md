@@ -105,6 +105,6 @@ differs in what `load` writes (a device tree) and where the board is (in memory)
 
 - No processor is emulated. There is no firmware and no boot from a disk, and a compressed kernel is refused.
 - One machine to a process and to a provider, processors and memory bounded by `hello` and devices by 64.
-- A machine cannot be saved and restored. Nothing connects into the guest: its network only opens connections.
+- A machine cannot be saved and restored. Nobody connects into the guest but whom the one that started it brings.
 - Linux, macOS and Windows differ in the provider. No machine has been started on a Mac (`tools/try-on-a-mac.sh`);
   on Windows the cases that give a machine the host's `/` as its root do not run.

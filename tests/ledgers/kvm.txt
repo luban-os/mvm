@@ -40,6 +40,10 @@ MVM-LINUX-PAUSE
 # ten connections at once, 200 MiB through one with its digest
 MVM-LINUX-NETWORK
 
+# with KVM, whoever started a Linux brings it connections and datagrams: it finds them from the address they are said to be from,
+# what it takes is told apart from what it does not, and what it sends by datagrams is told
+MVM-LINUX-JOINED
+
 # with KVM, a running Linux is given directories by names of their own and loses them again: what is given is found, what is
 # withdrawn is not, and a name that was one directory's is another's afterwards
 MVM-GIVEN

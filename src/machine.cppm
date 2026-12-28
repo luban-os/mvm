@@ -28,6 +28,7 @@ struct Parts {
     std::uintptr_t                                  processors { 0 };
     std::vector<openhal::machine::Device*>           devices;    // `share`s are given in the shares' order
     std::function<void(std::span<const std::byte>)> serial;     // what the kernel writes to the serial port
+    Board::Now                                      now;       // what the machine's clock says; the system's date without it
     bool                                            wait_by_threads { false };    // as where openkal.event completes nothing
 };
 
@@ -565,7 +566,7 @@ std::expected<void, std::vector<std::string>> Machine::State::make(const Machine
         }});
     }
 
-    board = Board{std::move(parts.serial)};
+    board = Board{std::move(parts.serial), std::move(parts.now)};
     for (auto& p : placed) {
         if (!p.notify.h) continue;
         auto& source = waiter.add(false, p.notify.h);

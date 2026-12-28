@@ -10,6 +10,7 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
         [--share <name>=<directory>[:ro|:steady]] [--owner <uid>:<gid>] [--provider <program>]
         [--net <host>[:<port>]|any|loopback:<port>] [--disk <file>[:qcow2][:ro|:keep=<file>]]
         [--card <program>|here] [--display <program>|here] [--sound <program>|here] [--microphone]
+        [--clock <+|-><n><s|m|h|d>]
 ```
 
 - The kernel is a Linux (`vmlinuz` for x86_64, `Image` for arm64), or an image with a multiboot header that
@@ -25,6 +26,9 @@ mvm run --kernel <file> [--initrd <file>] [--append <text>] [--processors <n>] [
 - The kernel has a console, a random source, a virtio-fs device for each `--share`, a disk for each `--disk`,
   a network card where there is a `--net`, a graphics card where there is a `--card`, a screen, a keyboard, a pointer and a
   touch screen where there is a `--display`, and a sound card where there is a `--sound`.
+
+- Its clock says this computer's date, `--clock` as far ahead or behind as is said (`+40d`, `-90m`; forty years at most), so that
+  what happens after some days can be seen today. A program of the machine cannot set it.
 
 ## Shared directories
 
@@ -161,6 +165,8 @@ node, which then offers:
 | `machine/start` | call | makes and runs the machine; answered with a reply, or an error with every `reason`, after which nothing that was started for it is left |
 | `machine/give` | call | `share`, `name`, and the handle of a directory: a share said to be `:several` holds it by that name from now on |
 | `machine/withdraw` | call | `share`, `name`: it holds it no more, and nothing in the machine reaches into it when the reply comes |
+| `network/open` | call | `from`, `port`, and the handle of a stream: a connection from that address to the guest's port. The reply comes when the guest took it, an error when it did not |
+| `network/datagram` | event, both ways | a datagram: to the guest from `from`, `from-port` to its `port`; of the guest from its `from-port` to `to`, `port`. The value is its bytes |
 | `machine/pause`, `resume`, `power-off` | call | the reply to `pause` comes when no processor runs |
 | `machine/console` | stream | what the kernel writes; kept (the last 1 MiB) until the stream is open |
 | `machine/control` | stream | the bytes of the guest's port `/dev/virtio-ports/org.openhal.control`, both ways |
@@ -178,12 +184,14 @@ The fields of `machine/start`, and the handles that come with its frame, in this
 | `initial-files` = `1` | then a handle: the files the kernel starts with |
 | `share` (repeated) | `<name>[:ro\|:steady]`, and for each then a handle: the directory; or `<name>:several`, without one, whose directories are given while the machine runs |
 | `owner` | `<uid>:<gid>`: whom the files of every share belong to inside; `0:0` unless said |
+| `clock` | how many seconds the machine's clock is ahead of this computer's, a number below 0 where it is behind; 0 unless said, forty years at most |
 | `disks` (repeated) | `rw`, `ro` or `keep`, then `:qcow2` where the file is one, and for each then a handle: the disk's file; after that of a `keep`, one for the file that keeps changes. A refusal names a disk by its place: `disk 1` |
 | `provider` = `1` | then a handle: a connection to a processors' provider, instead of one `mvm` starts |
 | `card` = `1` | then a handle: a connection to a provider of graphics cards nobody has spoken to (openhal §11), for the guest's first program that uses the card |
 | `display` = `1` | then a handle: a connection to a provider of displays (openhal §6), as `--display` has one |
 | `sound` = `1` | then a handle: a connection to a provider of sound (openhal §5), which was given `record` or not |
 | `network` = `1` | a network card whose connections the other end opens; no handle |
+| `datagrams` = `1` | with `network`: what the guest sends by UDP is the other end's too, also what it sends to all of its network |
 
 With `network` and with `card`, `mvm` opens and starts nothing itself, and its process needs neither a network nor
 the system's cards: for each connection the guest makes, and for each program of it that uses the card after the
@@ -196,9 +204,10 @@ first, it calls the other end, on the same connection:
 
 `host` is the name the guest looked up: each name is answered, without asking a resolver, by an address of its
 own out of `198.18.0.0/15`, so that a connection to that address is a connection to that name. A guest that goes
-by number is asked about by the number, and the gateway as `127.0.0.1`. No datagram leaves but the questions for
-names, which are answered here. The calls are on channels from 256 on, and several may wait at once; the other
-end decides, and writes down what it decides.
+by number is asked about by the number, and the gateway as `127.0.0.1`. The questions for names are answered here, and no other
+datagram leaves without `datagrams`. The calls are on channels from 256 on, and several may wait at once; the other
+end decides, and writes down what it decides. Machines whose other end is one are on one network where it opens to one of them what another
+asks for: nothing listens on this system for that, and no frame of one reaches another.
 
 The process ends when its machine has, after `machine/ended`, with the status above; a connection that
 closes turns the machine off.

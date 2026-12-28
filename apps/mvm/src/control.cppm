@@ -21,6 +21,7 @@ import openhal.cpu;
 import openhal.disk.place;
 import openhal.link;
 import openhal.machine;
+import openhal.net.packet;
 import openhal.net.user;
 import openhal.virtio;
 import openhal.virtio.render;
@@ -271,6 +272,7 @@ public:
                 call(f);
                 return bus_.drop_handles();    // what a call brought and did not take is nobody else's
             case Kind::stream_open: return open(f);
+            case Kind::event: return event(f);
             case Kind::stream_data:
                 if (f.channel == control_channel_ && machine_) {
                     auto bytes = std::as_bytes(std::span(f.payload));
@@ -313,7 +315,7 @@ private:
     void offer() {
         std::uint32_t channel = 1;
         for (const auto& [path, kind] : {std::pair{"machine/start", "service"}, {"machine/give", "service"}, {"machine/withdraw", "service"}, {"machine/pause", "service"},
-                                         {"machine/resume", "service"}, {"machine/power-off", "service"},
+                                         {"machine/resume", "service"}, {"machine/power-off", "service"}, {"network/open", "service"},
                                          {"machine/console", "stream"}, {"machine/control", "stream"},
                                          {"machine/ended", "topic"}}) {
             Fields fields;
@@ -332,6 +334,11 @@ private:
             if (machine_) return wrong(openbus::ErrorCode::taken, "a machine is already started");
             return start(f.channel, *body);
         }
+        if (names(path, "network/open")) {
+            const auto body = Fields::decode(envelope->body);
+            if (!body) return wrong(openbus::ErrorCode::malformed, "the call's fields cannot be read");
+            return come(f.channel, *body);
+        }
         if (names(path, "machine/give") || names(path, "machine/withdraw")) {
             const auto body = Fields::decode(envelope->body);
             if (!body) return wrong(openbus::ErrorCode::malformed, "the call's fields cannot be read");
@@ -344,6 +351,42 @@ private:
         bus_.reply(f.channel);    // before it: `machine/ended` comes after the reply to what ended it
         if (resume) machine_->resume();
         else machine_->power_off();
+    }
+
+    // Somebody comes to the guest: `from`, an address, and `port`, with the connection beside the call. Answered once the
+    // guest took it, or did not.
+    void come(std::uint32_t channel, const Fields& asked) {
+        const auto wrong = [&](openbus::ErrorCode code, std::string why) { bus_.error(channel, code, std::array{std::move(why)}); };
+        const auto brought = bus_.take(1);
+        const auto connection = brought ? connection_of(brought->front()) : std::nullopt;
+        if (!connection) return wrong(openbus::ErrorCode::malformed, "the call did not bring a connection");
+        const auto from = openhal::net::packet::read_ip(asked.value("from"));
+        const auto port = asked.number("port");
+        if (!card_ || !from || port < 1 || port > 65535) {
+            kal::conn::close(*connection);
+            return card_ ? wrong(openbus::ErrorCode::malformed, "`from` is an IPv4 address, and `port` from 1 to 65535")
+                         : wrong(openbus::ErrorCode::not_found, "the machine has no network card");
+        }
+        card_->network().open(*from, static_cast<std::uint16_t>(port), *connection, [this, channel](bool took) {
+            if (took) bus_.reply(channel);
+            else bus_.error(channel, openbus::ErrorCode::not_found, std::array{std::string("the guest takes no connection there")});
+        });
+    }
+    // A datagram for the guest: `from`, `from-port`, `port`, and its bytes.
+    void event(const Frame& f) {
+        const auto envelope = openbus::open_envelope(f.payload);
+        if (!envelope || !card_ || !names(envelope->fields.value("path"), "network/datagram")) return;
+        const auto& said = envelope->fields;
+        if (const auto from = openhal::net::packet::read_ip(said.value("from")))
+            card_->network().datagram(*from, static_cast<std::uint16_t>(said.number("from-port")), static_cast<std::uint16_t>(said.number("port")),
+                                      std::as_bytes(std::span(envelope->body)));
+    }
+    // One the guest sends.
+    void sends(std::uint16_t from_port, openhal::net::packet::Ip to, std::uint16_t port, std::span<const std::byte> bytes) {
+        Fields envelope;
+        envelope.add("path", "network/datagram").add("from-port", static_cast<std::int64_t>(from_port)).add("to", openhal::net::packet::text(to));
+        envelope.add("port", static_cast<std::int64_t>(port));
+        bus_.send(frame(Kind::event, 0, openbus::address(envelope, {reinterpret_cast<const char*>(bytes.data()), bytes.size()}), openbus::Codec::raw));
     }
 
     void open(const Frame& f) {
@@ -396,7 +439,8 @@ private:
     }
 
     // The files of every shared directory are said to be `owner`'s (`<uid>:<gid>`; user and group 0 unless said).
-    // `network` 1 gives it a network card whose every connection is asked of the other end (`Asking`).
+    // `network` 1 gives it a network card whose every connection is asked of the other end (`Asking`), which is told of
+    // every datagram too where `datagrams` is 1.
     // The call's handles: the kernel, then the files it starts with when `initial-files` is 1, then a
     // directory for each `share` field (`<name>[:ro|:steady]`; none for `<name>:several`, see `give`), in their order, then for
     // each `disks` field (`rw`, `ro` or `keep`, then `:qcow2` where it lies so) its file, and after that of a `keep` the file
@@ -443,6 +487,8 @@ private:
             if (const auto given_to = owner_of(said)) owner = *given_to;
             else why.push_back(std::format("`{}` is not <uid>:<gid>", said));
         }
+        const std::chrono::seconds ahead{asked.number("clock")};
+        if (std::chrono::abs(ahead) > kFarthest) why.push_back("a clock is at most forty years apart");
         MachineSpec spec;
         spec.processors = static_cast<std::uint32_t>(std::clamp<std::int64_t>(asked.number("processors", 1), 0, 0xffffffff));
         spec.memory_bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(asked.number("memory", 512ll << 20), 0));
@@ -545,9 +591,11 @@ private:
         card_.reset();    // of a start that was refused
         if (network) {
             // The other end decides and opens everything, the gateway's own connections included.
-            card_.emplace(openhal::net::user::Options{
+            openhal::net::user::Options options{
                 .connect = [asking = asking_](const std::string& host, std::uint16_t port) { return asking->connect(host, port); },
-                .loopback = true});
+                .loopback = true};
+            if (asked.number("datagrams") == 1) options.datagram = std::bind_front(&Session::sends, this);
+            card_.emplace(std::move(options));
             devices.push_back(&card_->device());
         }
         if (graphics_) devices.push_back(graphics_.get());
@@ -555,7 +603,7 @@ private:
         if (speaker_) speaker_->put(devices);
         auto machine = Machine::start(spec, {kernel, initial_files},
                                       {.processors = processors, .devices = std::move(devices),
-                                       .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }});
+                                       .serial = [this](std::span<const std::byte> b) { console_out_.say(b); }, .now = clock_ahead(ahead)});
         if (!machine) return refuse(machine.error());
         machine_.emplace(std::move(*machine));
         started_ = true;

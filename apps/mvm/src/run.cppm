@@ -141,7 +141,7 @@ int run(const Run& asked) {
     if (screen) screen->put(devices);
     if (speaker) speaker->put(devices);
     auto machine = Machine::start(spec, {*kernel, initial_files},
-                                  {.processors = processors->connection, .devices = std::move(devices), .serial = print});
+                                  {.processors = processors->connection, .devices = std::move(devices), .serial = print, .now = clock_ahead(asked.ahead)});
     if (!machine) return refused(machine.error());
     here = &*machine;
     // They are in the machine's memory now.

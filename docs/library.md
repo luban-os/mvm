@@ -30,7 +30,7 @@ the two processes share. Devices are placed from `0xd0000000`, one page each, on
 which they share where there are more than 15 of them: at most 64.
 
 A machine has a few registers of its own (`Board`; openhal §8.5, §8.8): a serial port for early output, a clock
-that says the date in UTC and cannot be set, and the places at which a kernel says that it panicked, powers off
+that says the date in UTC (`Parts::now`; this system's date without it) and cannot be set, and the places at which a kernel says that it panicked, powers off
 and resets. An x86_64 kernel finds them at a PC's ports and in the ACPI tables, an arm64 kernel in memory from
 `0xd0100000` and in the device tree; there it powers off and resets by PSCI, which the provider answers.
 
