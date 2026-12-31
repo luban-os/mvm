@@ -917,8 +917,8 @@ UTest Program__AMachineSharesManyDirectories{"Program.AMachineSharesManyDirector
     }
 }};
 
-// A program holds only so many directories to less than their handles would give it (openkal: 64), and one it is given so
-// is one. What it cannot take ends it, and is said.
+// A program holds only so many directories that are told not to change (openkal: 64), and one it is given so
+// is one of them. What it cannot take ends it, and is said.
 UTest Program__WhatCannotBeReceivedIsSaid{"Program.WhatCannotBeReceivedIsSaid", tag{"program"}, clause{"MVM-PROGRAM-CONTROL"}, [] {
     const Scratch scratch;
     auto kernel = kept(scratch.at / "kernel", multiboot_kernel());
@@ -927,7 +927,7 @@ UTest Program__WhatCannotBeReceivedIsSaid{"Program.WhatCannotBeReceivedIsSaid", 
     const kal_dir whole = directory(scratch.at);
     kal_dir_rights rights{};
     rights.self_size = sizeof rights;
-    rights.flags = kal::fs::dir_read_only.bits;
+    rights.flags = (kal::fs::dir_read_only | kal::fs::dir_unchanging).bits;
     kal_dir read{};
     expect(fatal(kal_fs_dir_attenuate(whole, &rights, &read) == kal_ok));
     Fields fields;
