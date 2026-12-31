@@ -24,11 +24,11 @@ luban.mvm = { path = "../.." }
 openlifa.openhal = "0.7.0"
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c" }
-openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c" }
-openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c" }
-openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c" }
-openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8" }
+openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8" }
+openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8" }
+openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8" }
+openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "07419558f57f63e24189f306e1e2779307788d6a" }
 # A shared directory is answered by xfs's file service.
 luban.xfs = { git = "https://github.com/luban-os/xfs.git", rev = "7d4a98335c52a450a63b76b21708d582b5ee02f6" }
@@ -42,7 +42,7 @@ mcpplibs.openkal-linux = ">=0.28.6, <0.29.0"
 mcpplibs.openkal-macos = ">=0.25.2, <0.26.0"
 
 [target.windows.dependencies]
-mcpplibs.openkal-windows = "0.24.12"
+mcpplibs.openkal-windows = "0.24.14"
 
 # The images' C library, runner and implementations: the group that holds openkal 0.27.6.
 [target.'cfg(os = "openkal")']
@@ -52,5 +52,5 @@ platform = "openkal-platform@0.34.5"
 mcpplibs.mtest = "0.11.6"
 # The person at a machine's screen and sound in the tests is a program, and the guest runs openhal's own checks.
 openlifa.openhal-conformance = "0.7.0"
-openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c", default-features = false }
-openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "c45643dc2514f74c2eedb44041cddabab896d05c", default-features = false }
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8", default-features = false }
+openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "a5ad87b3018fab6c6909dd5aaf16b482cd32eda8", default-features = false }
