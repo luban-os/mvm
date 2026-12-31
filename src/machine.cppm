@@ -323,6 +323,8 @@ struct Machine::State {
     // The provider's message in a completion of its source. The error says why there is none.
     static std::expected<Said, std::string> said(Source& source, const Completion& completion) {
         const auto close = [&] { for (std::size_t i = 0; i < completion.handles && i < source.handles.size(); ++i) kal_close(source.handles[i]); };
+        if (completion.result < 0 && -completion.result != kal_err_closed)
+            return std::unexpected(std::format("the processors' provider is not heard (openkal {})", -completion.result));
         if (completion.result < 0 || (completion.result == 0 && completion.handles == 0))
             return std::unexpected("the processors' provider is gone");
         auto message = cpu::decode(std::span(source.bytes).first(static_cast<std::size_t>(completion.result)));
