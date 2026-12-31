@@ -17,8 +17,8 @@ software=$(find "$HOME/.xlings/data/xpkgs/xim-x-mesa-lavapipe" -name 'lvp_icd*.j
 kernel=$(bash tools/ci/linux.sh "$work/linux")
 bash tools/ci/openarch.sh "$work/switch"
 
-# The program itself, not the entry on PATH that starts it: it is the whole of a machine's initial files.
-okrun="$HOME/.xlings/data/xpkgs/xim-x-okrun/$(sed -n 's/^okrun *= *"\([^"]*\)".*/\1/p' xlings.toml)"
+# The whole of a machine's initial files. It is the program itself that tools.sh put first on PATH, and not xlings' entry that starts it.
+okrun=$(dirname "$(command -v okrun)")
 
 mcpp test --no-run -p apps/mvm --target x86_64-openkal
 (cd tests/guest && mcpp build --target x86_64-linux-musl --static)
@@ -40,7 +40,7 @@ bash tools/ci/osal.sh "$work/guest"
   echo "VK_DRIVER_FILES=$software"
   echo "MVM_E2E_KERNEL=$kernel"
   echo "MVM_E2E_OPENARCH=$work/switch"
-  echo "MVM_E2E_OKRUN=$(found okrun "$okrun" -type f -path '*/bin/okrun')"
+  echo "MVM_E2E_OKRUN=$(found okrun "$okrun" -maxdepth 1 -type f -name okrun)"
   echo "MVM_E2E_IMAGE=$(found "test image" "$PWD/target/x86_64-openkal" -type f -path '*/bin/mvm-program/e2e.oke')"
   echo "MTEST_HOST=linux-kvm"
 } >> "$GITHUB_ENV"
