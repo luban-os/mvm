@@ -24,14 +24,14 @@ luban.mvm = { path = "../.." }
 openlifa.openhal = { git = "https://github.com/openlifa/openhal.git", rev = "a071ebbdb9cabe7bb658776b93e9c4016d5c4226" }
 # The devices are ohal's and the control connection speaks openbus, which is base's: by commit until
 # they are indexed.
-openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1" }
-openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1" }
-openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1" }
-openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1" }
-openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1" }
+openhal.virtio = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9" }
+openhal.disk = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9" }
+openhal.link = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9" }
+openhal.client = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9" }
+openhal.net = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9" }
 openbus.openbus = { git = "https://github.com/luban-os/base.git", rev = "07419558f57f63e24189f306e1e2779307788d6a" }
 # A shared directory is answered by xfs's file service.
-luban.xfs = { git = "https://github.com/luban-os/xfs.git", rev = "3e21ef417acf9a7a0910b9359ee469bff91871bb" }
+luban.xfs = { git = "https://github.com/luban-os/xfs.git", rev = "daf6080fcb0d3bb2bc260306220913727545dc09" }
 mcpplibs.os = "0.4.27"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
@@ -52,5 +52,5 @@ platform = "openkal-platform@0.34.5"
 mcpplibs.mtest = "0.11.6"
 # The person at a machine's screen and sound in the tests is a program, and the guest runs openhal's own checks.
 openlifa.openhal-conformance = { git = "https://github.com/openlifa/openhal.git", rev = "a071ebbdb9cabe7bb658776b93e9c4016d5c4226" }
-openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1", default-features = false }
-openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "87ba45bba567eb760e8826200e8258999f4196c1", default-features = false }
+openhal.display = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9", default-features = false }
+openhal.audio = { git = "https://github.com/luban-os/ohal.git", rev = "e9d6fc1c8fc1973498ebb3b902c7f6a0e69e38d9", default-features = false }
