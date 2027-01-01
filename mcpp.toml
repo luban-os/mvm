@@ -30,7 +30,7 @@ discover = ["tests/**/*.cpp"]
 # The processors' conversation and the devices are openhal's; the only system interface is openkal, one
 # implementation for each system, and the loader's in an ok image.
 [dependencies]
-openlifa.openhal = "0.7.0"
+openlifa.openhal = "0.8.0"
 mcpplibs.openkal = ">=0.27.1, <0.28.0"
 
 [target.linux.dependencies]

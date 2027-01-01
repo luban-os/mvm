@@ -63,7 +63,7 @@ std::expected<void, std::string> Disks::add(const DiskAsked& asked, File file, F
         size, !writes, [disk = *disk, move = openhal::virtio::Block::asking(**disk), run = contexts_->runner()](const openhal::machine::Transfer& t, openhal::machine::Moved moved) {
             run([disk, move, t, moved = std::move(moved)] { move(t, moved); });
         },
-        std::format("disk{}", disks_.size()));
+        std::format("disk{}", disks_.size()), (*disk)->traits().apart);
     disks_.push_back({asked.path, writes, *std::move(disk), std::move(device)});
     return {};
 }
